@@ -39,6 +39,11 @@ from simulators.organiser import RefusedError
 SEATS = 2000
 BUYERS_A_SECOND = 5
 SETTINGS = Path(".env")
+# The banks and the mail server are machines of others.
+OURS = (
+    *("web", "api", "worker", "courier", "cashier", "relay", "scheduler"),
+    *("pgbouncer", "postgres", "redis", "rabbitmq"),
+)
 
 
 @dataclass
@@ -110,12 +115,7 @@ async def pairs_in(event: str) -> list[list[int]]:
     return [row[at : at + 2] for row in rows for at in range(0, len(row), 2)]
 
 
-def container_of(service: str) -> str:
-    return compose("ps", "--quiet", service).split()[0]
-
-
-async def wait_for_healthy(service: str, container: str = "") -> None:
-    container = container or await asyncio.to_thread(container_of, service)
+async def wait_for_healthy(container: str) -> None:
     while True:
         state = await asyncio.to_thread(
             run, "docker", "inspect", "--format", "{{json .State}}", container
@@ -126,20 +126,40 @@ async def wait_for_healthy(service: str, container: str = "") -> None:
         await asyncio.sleep(0.2)
 
 
-def killing(service: str) -> Callable[[], Awaitable[None]]:
+def killing(*services: str) -> Callable[[], Awaitable[None]]:
     """The way a process dies when the kernel ends it: no warning, nothing finished, nothing
     closed. `docker kill` would not do, since Docker leaves alone what somebody has stopped."""
 
     async def kill() -> None:
-        container = await asyncio.to_thread(container_of, service)
-        pid = run("docker", "inspect", "--format", "{{.State.Pid}}", container).strip()
+        # One instance of a service, or all of everything.
+        containers = (await asyncio.to_thread(compose, "ps", "--quiet", *services)).split()
+        if len(services) == 1:
+            containers = containers[:1]
+        pids = run("docker", "inspect", "--format", "{{.State.Pid}}", *containers).split()
         run(
             *("docker", "run", "--rm", "--pid=host", "--network=none", "--user=root"),
-            *("--cap-drop=ALL", "--cap-add=KILL", "postgres:18.7-alpine", "kill", "-9", pid),
+            *("--cap-drop=ALL", "--cap-add=KILL", "postgres:18.7-alpine", "kill", "-9", *pids),
         )
-        await wait_for_healthy(service, container)
+        for container in containers:
+            await wait_for_healthy(container)
 
     return kill
+
+
+def freezing(service: str) -> Callable[[], Awaitable[None]]:
+    """It does not work and does not break off either, as when its machine stands still or a network
+    loses everything. Whoever asks it something waits."""
+
+    async def freeze() -> None:
+        [container] = (await asyncio.to_thread(compose, "ps", "--quiet", service)).split()
+        run("docker", "pause", container)
+        try:
+            await asyncio.sleep(10)
+        finally:
+            run("docker", "unpause", container)
+        await wait_for_healthy(container)
+
+    return freeze
 
 
 async def lose_callbacks() -> None:
@@ -180,6 +200,11 @@ DRILLS: dict[str, tuple[str, Callable[[], Awaitable[None]]]] = {
     "redis": ("Redis dies", killing("redis")),
     "pgbouncer": ("PgBouncer dies", killing("pgbouncer")),
     "postgres": ("PostgreSQL dies", killing("postgres")),
+    "web": ("the proxy dies, the only way in", killing("web")),
+    "power": ("everything dies at once", killing(*OURS)),
+    "redis-frozen": ("Redis stands still for 10 s", freezing("redis")),
+    "rabbitmq-frozen": ("RabbitMQ stands still for 10 s", freezing("rabbitmq")),
+    "postgres-frozen": ("PostgreSQL stands still for 10 s", freezing("postgres")),
     "callbacks": ("payment providers do not call back for 15 s", lose_callbacks),
 }
 
