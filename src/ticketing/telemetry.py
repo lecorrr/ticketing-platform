@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
@@ -14,6 +14,8 @@ from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 from sqlalchemy import Engine
+
+from ticketing.core.payments import Provider
 
 _PLAIN_FIELDS = frozenset(vars(logging.makeLogRecord({}))) | {"message", "asctime", "taskName"}
 _PROPAGATOR = TraceContextTextMapPropagator()
@@ -184,6 +186,12 @@ class Metrics:
             registry=self.registry,
             multiprocess_mode="mostrecent",
         )
+        self.tasks = Counter(
+            "ticketing_tasks_total",
+            "Background tasks, by how they ended",
+            ["task", "result"],
+            registry=self.registry,
+        )
         self.differences = Gauge(
             "ticketing_reconciliation_differences",
             "Payments where our books and the provider's disagree, at the last comparison",
@@ -216,3 +224,11 @@ class Metrics:
             registry=self.registry,
             multiprocess_mode="livesum",
         )
+
+    def start_at_zero(self, *, tasks: Iterable[str]) -> None:
+        """The counters of failures that alerts watch. A series that begins with 1 looks to
+        Prometheus as if it had been 1 all along, and the first failure would go unnoticed."""
+        for task in tasks:
+            self.tasks.labels(task, "failed")
+        for provider in Provider:
+            self.refunds.labels(provider, "failed")

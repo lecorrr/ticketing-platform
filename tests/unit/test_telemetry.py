@@ -3,8 +3,10 @@ import json
 import logging
 
 import pytest
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
 
-from ticketing.telemetry import JsonLines
+from ticketing.telemetry import JsonLines, continuing, trace_parent
 
 
 @pytest.fixture
@@ -35,3 +37,18 @@ def test_a_log_line_is_one_json_object(lines: tuple[logging.Logger, io.StringIO]
         "order_id": 7,
     }
     assert second["error"].endswith("ValueError: first\nsecond")
+
+
+def test_a_trace_goes_on_in_another_process(lines: tuple[logging.Logger, io.StringIO]) -> None:
+    logger, stream = lines
+    tracer = TracerProvider().get_tracer("test")
+    assert trace_parent() is None
+    with tracer.start_as_current_span("request") as span:
+        written_down = trace_parent()
+    with continuing(written_down), tracer.start_as_current_span("task") as later:
+        logger.info("in the task")
+        assert later.get_span_context().trace_id == span.get_span_context().trace_id
+    with continuing(None):
+        assert not trace.get_current_span().get_span_context().is_valid
+    line = json.loads(stream.getvalue())
+    assert line["trace_id"] == trace.format_trace_id(span.get_span_context().trace_id)

@@ -4,7 +4,8 @@ process of the program running for real."""
 import asyncio
 import math
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import timedelta
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -16,6 +17,7 @@ from tests.integration.conftest import SERVICES
 from tests.support.processes import Processes
 from tests.support.settings import DATABASE
 from ticketing.container import Container
+from ticketing.core.errors import UnavailableError
 from ticketing.db.migrations import upgrade
 from ticketing.db.outbox import Message, Topic, announce
 from ticketing.jobs.app import (
@@ -23,6 +25,8 @@ from ticketing.jobs.app import (
     declare_queues,
 )
 from ticketing.jobs.relay import Relay
+from ticketing.jobs.tasks import Job, Queue, Sweep
+from ticketing.jobs.worker import Child
 
 
 class Broker:
@@ -165,6 +169,49 @@ async def test_what_a_dead_relay_had_taken_is_taken_over(
     await superuser.execute("UPDATE outbox SET claimed_until = now() - interval '1 second'")
     await relay.hand_over()
     assert [message.object_id for message in broker.got] == [lost]
+
+
+def test_a_task_that_fails_is_counted_and_harms_nobody(web: Container) -> None:
+    """Run in a thread of its own, because a worker's process has a loop of its own."""
+
+    async def fail(error: Exception) -> None:
+        raise error
+
+    async def hang() -> None:
+        await asyncio.sleep(60)
+
+    runs: dict[str, Callable[[Container], Awaitable[object]]] = {
+        "done": lambda _: asyncio.sleep(0),
+        "unavailable": lambda _: fail(UnavailableError("the database does not answer")),
+        "failed": lambda _: fail(ValueError("a mistake")),
+        "too slow": lambda _: hang(),
+    }
+    container = Container(web.settings)
+    child = Child(lambda: container)
+    counted = {}
+    with asyncio.Runner() as runner:
+        child._runner, child._container = runner, container
+        for name, run in runs.items():
+            child.handle(name, Sweep(Queue.SWEEPS, run, every=timedelta(1), limit_s=1), [])
+            counted[name] = {
+                result: container.metrics.tasks.labels(name, result)._value.get()
+                for result in ("done", "unavailable", "failed")
+            }
+        ids: list[UUID] = []
+
+        async def remember(_: Container, *args: UUID) -> None:
+            ids.extend(args)
+
+        wanted = [uuid4(), uuid4()]
+        child.handle("ids", Job(Queue.PAYMENTS, remember), [str(name) for name in wanted])
+        runner.run(container.close())
+    assert ids == wanted
+    assert {name: max(got, key=lambda key: got[key]) for name, got in counted.items()} == {
+        "done": "done",
+        "unavailable": "unavailable",
+        "failed": "failed",
+        "too slow": "failed",
+    }
 
 
 # From here on with real processes and a real RabbitMQ.
