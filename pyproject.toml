@@ -1,0 +1,145 @@
+[project]
+name = "ticketing-platform"
+version = "0.1.0"
+description = "Sells event tickets when thousands of people want the same seats in the same minute: no seat is sold twice, and nobody pays for a seat they do not get"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "alembic>=1.20,<2",
+    "argon2-cffi>=25.1",
+    "asyncpg>=0.32,<0.33",
+    "celery>=5.7,<5.8",
+    "cryptography>=46",
+    "fastapi>=0.165,<0.169",
+    "fpdf2>=2.8,<3",
+    "httpx>=0.28,<0.30",
+    "jinja2>=3.1.6,<4",
+    "opentelemetry-exporter-otlp-proto-http>=1.40,<2",
+    "opentelemetry-instrumentation-celery>=0.61b0,<1",
+    "opentelemetry-instrumentation-fastapi>=0.61b0,<1",
+    "opentelemetry-instrumentation-httpx>=0.61b0,<1",
+    "opentelemetry-instrumentation-sqlalchemy>=0.61b0,<1",
+    "opentelemetry-sdk>=1.40,<2",
+    "prometheus-client>=0.26,<0.28",
+    "pydantic>=2.14,<3",
+    "pydantic-settings>=2.16,<3",
+    "pyjwt>=2.15,<3",
+    "redis[hiredis]>=8.2,<9",
+    "segno>=1.6.6,<2",
+    "sqlalchemy[asyncio]>=2.1.9,<2.2",
+    "tzdata>=2026.1",
+    "uvicorn[standard]>=0.54,<0.59",
+]
+
+[project.scripts]
+ticketing = "ticketing.cli:main"
+
+[dependency-groups]
+dev = [
+    "coverage[toml]>=7.17,<8",
+    "hypothesis>=6.170,<7",
+    "import-linter>=2.5,<3",
+    "mypy>=2.4,<3",
+    "pypdf>=6",
+    "pypdfium2>=5",
+    "pytest>=9.2,<10",
+    "pytest-asyncio>=1.5,<2",
+    "pytest-xdist>=3.8",
+    "ruff>=0.17,<0.18",
+    "zxing-cpp>=2.3",
+]
+mutation = [{include-group = "dev"}, "mutmut>=3.3"]
+# 170 MB, and the browser itself comes on top.
+browser = [{include-group = "dev"}, "playwright>=1.63,<1.64"]
+
+[build-system]
+requires = ["uv_build>=0.11.20,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv]
+# A release that turns out to be malicious is usually pulled within days.
+exclude-newer = "7 days"
+
+[tool.uv.build-backend]
+module-name = "ticketing"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "."]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W", "I", "B", "UP", "SIM", "RUF", "C90", "PL", "PT", "RET", "BLE", "S",
+    "ASYNC", "DTZ", "PTH", "T20", "PERF",
+]
+ignore = [
+    "PLR2004",  # numbers are judged case by case
+    "PLC0415",  # so are local imports
+    "RUF001", "RUF002", "RUF003",  # Ukrainian text is not a typo
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+# Services take their collaborators as keyword-only arguments; 9 keeps that readable.
+max-args = 9
+
+[tool.ruff.lint.per-file-ignores]
+# PT012: what raises is often the end of the transaction, so the block holds its statements.
+"tests/**" = ["PT012", "S101", "S105", "S106", "S311", "S603", "S607", "PLR0913"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[tool.pytest.ini_options]
+# loadfile: with several processes, the tests of one file stay together. They share a database.
+addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra", "--dist=loadfile"]
+testpaths = ["tests/unit"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+source = ["ticketing"]
+patch = ["subprocess", "_exit"]  # the tests run in several processes
+parallel = true
+sigterm = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
+
+[tool.importlinter]
+root_package = "ticketing"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layers: entry points, wiring, services, adapters, core"
+type = "layers"
+layers = [
+    "ticketing.core",
+]
+
+[[tool.importlinter.contracts]]
+name = "The core does no I/O"
+type = "forbidden"
+source_modules = ["ticketing.core"]
+forbidden_modules = [
+    "asyncio", "asyncpg", "celery", "cryptography", "fastapi", "httpx", "redis", "sqlalchemy",
+]
