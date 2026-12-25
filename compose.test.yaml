@@ -22,3 +22,13 @@ services:
       interval: 30s
       start_period: 60s
       start_interval: 1s
+
+  redis:
+    image: redis:8.12.2-alpine
+    command: redis-server --save "" --appendonly no
+    ports: ["127.0.0.1:55379:6379"]
+    healthcheck:
+      test: redis-cli ping
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s

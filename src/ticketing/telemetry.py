@@ -6,8 +6,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from opentelemetry import trace
+from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
+from prometheus_client import CollectorRegistry, Histogram
+from sqlalchemy import Engine
 
 _PLAIN_FIELDS = frozenset(vars(logging.makeLogRecord({}))) | {"message", "asctime", "taskName"}
+_FAST = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
 
 
 class JsonLines(logging.Formatter):
@@ -32,3 +36,26 @@ class JsonLines(logging.Formatter):
         if record.exc_info:
             line["error"] = self.formatException(record.exc_info)
         return json.dumps(line, ensure_ascii=False, default=str)
+
+
+def trace_queries(engine: Engine) -> None:
+    """Statements with placeholders; the values stay out of the trace."""
+    SQLAlchemyInstrumentor().instrument(engine=engine)
+
+
+class Metrics:
+    """Everything that is counted. Labels take values from closed lists, never ids or addresses,
+    because every new value is a new time series.
+
+    A worker's processes count each for itself; `multiprocess_mode` says what a gauge is taken
+    all together."""
+
+    def __init__(self, registry: CollectorRegistry | None = None) -> None:
+        self.registry = registry or CollectorRegistry()
+        self.request_seconds = Histogram(
+            "ticketing_http_request_seconds",
+            "Time to answer an HTTP request",
+            ["method", "route", "status"],
+            buckets=_FAST,
+            registry=self.registry,
+        )

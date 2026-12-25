@@ -3,17 +3,22 @@ a laptop and fail in the pipeline, where they have to run."""
 
 import os
 import socket
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from urllib.parse import urlsplit
 
 import asyncpg
+import httpx
 import pytest
 
-from tests.support.settings import DATABASE
+from tests.support.clock import Clock
+from tests.support.settings import DATABASE, make_settings
+from ticketing.api.app import create_app
+from ticketing.container import Container
 from ticketing.db.migrations import upgrade
 
 SERVICES = {
     "PostgreSQL": os.environ.get("TEST_POSTGRES", "127.0.0.1:55432"),
+    "Redis": os.environ.get("TEST_REDIS", "127.0.0.1:55379"),
 }
 
 
@@ -52,3 +57,41 @@ async def migrated(superuser: asyncpg.Connection) -> str:
     # Alembic starts an event loop of its own.
     await asyncio.to_thread(upgrade, owner_url)
     return owner_url
+
+
+@pytest.fixture(scope="session")
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture(autouse=True)
+def _present(clock: Clock) -> Iterator[None]:
+    clock.reset()
+    yield
+    # Again, because what the next module shares is made before its first test.
+    clock.reset()
+
+
+@pytest.fixture(scope="session")
+async def worker(migrated: str, clock: Clock) -> AsyncIterator[Container]:
+    """The program as the jobs run it, with the worker's rights in the database."""
+    container = Container(make_settings("ticketing_worker"), clock=clock)
+    await container.redis.flushdb()
+    yield container
+    await container.close()
+
+
+@pytest.fixture(scope="session")
+async def web(migrated: str, clock: Clock) -> AsyncIterator[Container]:
+    """The program as the web processes run it, with the API's rights in the database."""
+    container = Container(make_settings("ticketing_api"), clock=clock)
+    yield container
+    await container.close()
+
+
+@pytest.fixture(scope="session")
+async def api(web: Container, worker: Container) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app(lambda: web)
+    transport = httpx.ASGITransport(app=app, client=("203.0.113.7", 1234))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client

@@ -147,9 +147,19 @@ include_external_packages = true
 name = "Layers: entry points, wiring, services, adapters, core"
 type = "layers"
 layers = [
-    "ticketing.db",
+    "ticketing.api",
+    "ticketing.container",
+    "ticketing.db | ticketing.store",
     "ticketing.telemetry : ticketing.config",
     "ticketing.core",
+]
+
+[[tool.importlinter.contracts]]
+name = "Adapters do not import each other"
+type = "independence"
+modules = [
+    "ticketing.db",
+    "ticketing.store",
 ]
 
 [[tool.importlinter.contracts]]
