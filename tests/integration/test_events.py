@@ -7,8 +7,10 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from tests.integration.conftest import NewOrganiser
+from tests.support.clock import Clock
 from tests.support.people import Organiser
-from tests.support.shows import PLAN
+from tests.support.shows import PLAN, put_on
 
 
 async def add_hall(organiser: Organiser, **changes: Any) -> httpx.Response:
@@ -63,6 +65,17 @@ async def test_a_plan_that_makes_no_sense_is_refused(
     assert (await add_hall(organiser, plan=plan)).status_code == code
 
 
+async def test_a_draft_is_nobodys_business(organiser: Organiser, api: httpx.AsyncClient) -> None:
+    event = (await draft(organiser)).json()["id"]
+    for path in ("", "/map", "/availability"):
+        assert (await api.get(f"/v1/events/{event}{path}")).status_code == 404
+    assert (await organiser.owner.post(f"/v1/organiser/events/{event}/publish")).status_code == 204
+    seen = (await api.get(f"/v1/events/{event}")).json()
+    assert (seen["title"], len(seen["zones"])) == ("Щедрик", 2)
+    twice = await organiser.owner.post(f"/v1/organiser/events/{event}/publish")
+    assert twice.status_code == 204, "pressing the button again does no harm"
+
+
 @pytest.mark.parametrize(
     "changes",
     [
@@ -81,3 +94,24 @@ async def test_an_event_that_cannot_be_is_refused(
     organiser: Organiser, changes: dict[str, Any]
 ) -> None:
     assert (await draft(organiser, **changes)).status_code == 422
+
+
+async def test_what_is_on_is_listed_by_date_and_page_by_page(
+    new_organiser: NewOrganiser, api: httpx.AsyncClient, clock: Clock
+) -> None:
+    organiser = await new_organiser()
+    ids = []
+    for days in (400, 401, 402):
+        at = (clock() + timedelta(days=days)).isoformat()
+        ids.append(str((await put_on(organiser, starts_at=at, sale_closes_at=at)).id))
+    listed: list[str] = []
+    cursor: str | None = None
+    while True:
+        query = {"limit": "2"} | ({"cursor": cursor} if cursor else {})
+        page = (await api.get("/v1/events", params=query)).json()
+        listed += [event["id"] for event in page["items"]]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert len(set(listed)) == len(listed)
+    assert listed[-3:] == ids

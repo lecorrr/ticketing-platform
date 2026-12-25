@@ -1,13 +1,54 @@
 """Statements about halls, events and how they are shown."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import insert, select, tuple_
+from sqlalchemy import insert, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ticketing.db.models import Event, EventPlace, Hall, Zone
+
+
+@dataclass(frozen=True, slots=True)
+class Upcoming:
+    id: UUID
+    title: str
+    starts_at: datetime
+    sale_opens_at: datetime
+    sale_closes_at: datetime
+    hall: str
+    city: str
+    address: str
+    from_kop: int
+
+
+async def organiser_of_event(session: AsyncSession, event_id: UUID) -> UUID | None:
+    """None for a draft as well: buyers do not learn that it exists."""
+    found: UUID | None = await session.scalar(
+        text("SELECT lookup.organiser_of_event(:event)"), {"event": event_id}
+    )
+    return found
+
+
+async def upcoming(
+    session: AsyncSession, *, city: str | None, after: tuple[datetime, UUID] | None, how_many: int
+) -> list[Upcoming]:
+    rows = await session.execute(
+        text("""
+            SELECT id, title, starts_at, sale_opens_at, sale_closes_at, hall, city, address,
+                   from_kop
+            FROM lookup.upcoming_events(:city, :after_start, :after_id, :how_many)
+        """),
+        {
+            "city": city,
+            "after_start": after[0] if after else None,
+            "after_id": after[1] if after else None,
+            "how_many": how_many,
+        },
+    )
+    return [Upcoming(*row) for row in rows]
 
 
 async def halls(session: AsyncSession) -> list[Hall]:

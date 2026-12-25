@@ -1,6 +1,7 @@
 """Wires the parts together. Everything is built on first use, so the command line can create an
 organiser without a payment provider's keys."""
 
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import cached_property
@@ -15,7 +16,9 @@ from ticketing.security.passwords import Passwords
 from ticketing.security.seal import SecretBox
 from ticketing.security.tokens import AccessTokens, InvitationTokens
 from ticketing.services.accounts import AccountService
+from ticketing.services.catalogue import Catalogue
 from ticketing.services.events import EventService
+from ticketing.services.owners import Owners
 from ticketing.services.sessions import SessionService
 from ticketing.store.client import open_redis
 from ticketing.store.limits import Limiter
@@ -105,6 +108,14 @@ class Container:
             invitations=self.invitations,
             clock=self.clock,
         )
+
+    @cached_property
+    def owners(self) -> Owners:
+        return Owners(self.database)
+
+    @cached_property
+    def catalogue(self) -> Catalogue:
+        return Catalogue(database=self.database, owners=self.owners, monotonic=time.monotonic)
 
     @cached_property
     def events(self) -> EventService:
