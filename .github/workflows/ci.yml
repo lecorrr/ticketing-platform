@@ -4,11 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
+  # The release workflow calls this one with its tag, so a push to main does not cancel it.
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 

@@ -1,0 +1,42 @@
+name: release
+
+# A release is a tag: v1.2.3, the same as the version in pyproject.toml. It builds the images once,
+# and `make deploy TO=1.2.3` fetches them on a server.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  images:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: false # nothing another run left behind goes into a release
+      - name: The tag is the version
+        run: test "$GITHUB_REF_NAME" = "v$(uv version --short)"
+      - run: make env
+      - name: Build and push
+        env:
+          GIT_REVISION: ${{ github.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          export COMPOSE_FILE=compose.yaml TAG="${GITHUB_REF_NAME#v}" REGISTRY="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/"
+          docker compose build --pull migrate web
+          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker compose push migrate web
