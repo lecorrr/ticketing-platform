@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help env up observe down smoke pages load destroy install services services-down \
-	check lint types test format plans doctor
+	check lint types test format plans doctor deploy rollback
 
 -include .env
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
@@ -38,6 +38,8 @@ help:
 	@echo
 	@echo "On a server (docs/runbook.md)"
 	@echo "  doctor         check the settings and everything the program connects to"
+	@echo "  deploy         another version, without a pause: TO=1.1.0"
+	@echo "  rollback       the version before"
 
 # --- on a laptop ---------------------------------------------------------------------------------
 
@@ -133,3 +135,10 @@ plans:
 
 doctor:
 	docker compose run --rm tool doctor
+
+deploy:
+	@test -n "$(TO)" || { echo "which version? make deploy TO=1.1.0"; exit 1; }
+	scripts/deploy.sh $(TO)
+
+rollback:
+	scripts/deploy.sh --back
