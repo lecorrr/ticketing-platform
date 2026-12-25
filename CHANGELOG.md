@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.3
+
+For a machine with many projects on it. The shop itself is the same as 1.0.2. There is no migration, but
+`make deploy` is not enough, because the networks change: `make down` and `make up`, which is half a minute without
+the shop. The data stays.
+
+- `make services` and `make up` broke off where Docker had no range of addresses left to give. It has about thirty,
+  and a project that is stopped keeps its own. Now the services of the tests are in the network that Docker always
+  has, and the shop brings the addresses of both its networks along.
+- `SUBNET` in a new `.env` is 10.171.96. The one before, 172.31.250, is inside a range that Docker gives away.
+- The pipeline takes every range before it starts anything.
+
 ## 1.0.2
 
 After 35 minutes of `make stress` and every drill on a desktop with 12 cores. The shop itself is the same as 1.0.1.
