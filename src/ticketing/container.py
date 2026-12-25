@@ -10,7 +10,12 @@ from redis.asyncio import Redis
 
 from ticketing import config
 from ticketing.db.session import Database
+from ticketing.security.keys import KeyRing
+from ticketing.security.passwords import Passwords
+from ticketing.security.tokens import InvitationTokens
+from ticketing.services.accounts import AccountService
 from ticketing.store.client import open_redis
+from ticketing.store.limits import Limiter
 from ticketing.telemetry import Metrics, trace_queries
 
 
@@ -58,3 +63,28 @@ class Container:
     @cached_property
     def redis(self) -> Redis:
         return open_redis(str(self.settings.redis_url))
+
+    @cached_property
+    def limiter(self) -> Limiter:
+        return Limiter(self.redis)
+
+    @cached_property
+    def _keys(self) -> KeyRing:
+        return KeyRing(self.settings.secret_key.get_secret_value())
+
+    @cached_property
+    def passwords(self) -> Passwords:
+        return Passwords()
+
+    @cached_property
+    def invitations(self) -> InvitationTokens:
+        return InvitationTokens(self._keys)
+
+    @cached_property
+    def accounts(self) -> AccountService:
+        return AccountService(
+            database=self.database,
+            passwords=self.passwords,
+            invitations=self.invitations,
+            clock=self.clock,
+        )

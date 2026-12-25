@@ -17,3 +17,12 @@ async def get_container(request: Request) -> Container:
 
 
 Wired = Annotated[Container, Depends(get_container)]
+
+
+async def client_address(request: Request) -> str:
+    """Who is calling, for limits. uvicorn has already put the address from X-Forwarded-For here
+    if, and only if, the request came through a proxy we trust."""
+    return request.client.host if request.client else "unknown"
+
+
+Address = Annotated[str, Depends(client_address)]

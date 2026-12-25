@@ -7,10 +7,12 @@ from typing import Any
 
 from opentelemetry import trace
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from prometheus_client import CollectorRegistry, Histogram
 from sqlalchemy import Engine
 
 _PLAIN_FIELDS = frozenset(vars(logging.makeLogRecord({}))) | {"message", "asctime", "taskName"}
+_PROPAGATOR = TraceContextTextMapPropagator()
 _FAST = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
 
 
@@ -41,6 +43,13 @@ class JsonLines(logging.Formatter):
 def trace_queries(engine: Engine) -> None:
     """Statements with placeholders; the values stay out of the trace."""
     SQLAlchemyInstrumentor().instrument(engine=engine)
+
+
+def trace_parent() -> str | None:
+    """The current trace as text, for a message that will be handled later by another process."""
+    carrier: dict[str, str] = {}
+    _PROPAGATOR.inject(carrier)
+    return carrier.get("traceparent")
 
 
 class Metrics:

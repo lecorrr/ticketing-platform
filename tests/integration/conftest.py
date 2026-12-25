@@ -95,3 +95,10 @@ async def api(web: Container, worker: Container) -> AsyncIterator[httpx.AsyncCli
     transport = httpx.ASGITransport(app=app, client=("203.0.113.7", 1234))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
+
+
+@pytest.fixture(autouse=True)
+async def _no_limits_from_before(worker: Container) -> None:
+    keys = [key async for key in worker.redis.scan_iter("limit:*")]
+    if keys:
+        await worker.redis.delete(*keys)
