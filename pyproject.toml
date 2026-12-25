@@ -140,7 +140,7 @@ filterwarnings = ["error"]
 source_paths = ["src/"]
 only_mutate = ["src/ticketing/core/*"]
 pytest_add_cli_args_test_selection = ["tests/unit/"]
-also_copy = ["simulators/", "tests/", "web/"]
+also_copy = ["load/", "simulators/", "tests/", "web/"]
 
 [tool.coverage.run]
 branch = true
