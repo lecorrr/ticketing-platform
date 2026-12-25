@@ -133,6 +133,7 @@ include_external_packages = true
 name = "Layers: entry points, wiring, services, adapters, core"
 type = "layers"
 layers = [
+    "ticketing.config",
     "ticketing.core",
 ]
 
