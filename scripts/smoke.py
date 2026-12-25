@@ -53,8 +53,7 @@ async def main() -> int:
     steps = Steps()
     ticketing("doctor")
     steps.done("the settings are good, and everything the program needs answers")
-    async with httpx.AsyncClient(base_url=SHOP, timeout=20) as api:
-        owner = await new_organiser(api, "Проба")
+    async with httpx.AsyncClient(base_url=SHOP, timeout=20) as api, new_organiser("Проба") as owner:
         steps.done("an organiser accepts the invitation and sets up a second factor")
         hall = await owner.add_hall(f"Hall {uuid4().hex[:6]}", "Київ", "вул. Проби, 1", HALL)
         event = await owner.put_on("Пробний концерт", hall, ZONES, starts_in=timedelta(hours=2))

@@ -8,7 +8,8 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Awaitable, Callable, Container
+from collections.abc import AsyncIterator, Awaitable, Callable, Container
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
@@ -84,14 +85,19 @@ async def eventually[Found](
     raise StandError(f"{what}: not within {within_s:.0f} seconds")
 
 
-async def new_organiser(api: httpx.AsyncClient, name: str) -> Organiser:
+@asynccontextmanager
+async def new_organiser(name: str) -> AsyncIterator[Organiser]:
+    """With an address of their own, because the shop limits how many accept an invitation from
+    one, and the scripts bring a new organiser for every crowd."""
+    number = uuid4().bytes
+    address = {"x-forwarded-for": f"10.88.{number[0]}.{number[1]}"}
     email = f"owner-{uuid4().hex[:12]}@example.com"
-    printed = await asyncio.to_thread(
-        ticketing, "create-organiser", "--name", name, "--owner-email", email, "--owner-name", name
-    )
-    return await Organiser.enrol(
-        api, invitation=printed.split()[-1], email=email, password=f"a long one {uuid4().hex}"
-    )
+    who = ("--name", name, "--owner-email", email, "--owner-name", name)
+    printed = await asyncio.to_thread(ticketing, "create-organiser", *who)
+    async with httpx.AsyncClient(base_url=SHOP, headers=address, timeout=60) as api:
+        yield await Organiser.enrol(
+            api, invitation=printed.split()[-1], email=email, password=f"a long one {uuid4().hex}"
+        )
 
 
 @dataclass

@@ -43,8 +43,10 @@ async def api() -> AsyncIterator[httpx.AsyncClient]:
 
 
 @pytest.fixture(scope="session")
-async def owner(api: httpx.AsyncClient) -> Organiser:
-    return await new_organiser(api, "Сторінки")
+async def owner() -> AsyncIterator[Organiser]:
+    demo_only()
+    async with new_organiser("Сторінки") as somebody:
+        yield somebody
 
 
 @pytest.fixture(scope="session")

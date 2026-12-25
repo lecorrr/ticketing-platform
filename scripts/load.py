@@ -13,7 +13,6 @@ from uuid import uuid4
 import httpx
 
 from scripts.stand import (
-    SHOP,
     StandError,
     compose,
     demo_only,
@@ -35,8 +34,7 @@ def hall(seats: int) -> list[dict[str, Any]]:
 
 
 async def put_on(seats: int, *, shoppers: int) -> str:
-    async with httpx.AsyncClient(base_url=SHOP, timeout=60) as api:
-        owner = await new_organiser(api, "Навантаження")
+    async with new_organiser("Навантаження") as owner:
         plan = hall(seats)
         place = await owner.add_hall(f"Hall {uuid4().hex[:6]}", "Київ", "вул. Черги, 1", plan)
         zones = [
