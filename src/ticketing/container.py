@@ -12,8 +12,10 @@ from ticketing import config
 from ticketing.db.session import Database
 from ticketing.security.keys import KeyRing
 from ticketing.security.passwords import Passwords
-from ticketing.security.tokens import InvitationTokens
+from ticketing.security.seal import SecretBox
+from ticketing.security.tokens import AccessTokens, InvitationTokens
 from ticketing.services.accounts import AccountService
+from ticketing.services.sessions import SessionService
 from ticketing.store.client import open_redis
 from ticketing.store.limits import Limiter
 from ticketing.telemetry import Metrics, trace_queries
@@ -77,8 +79,22 @@ class Container:
         return Passwords()
 
     @cached_property
+    def access_tokens(self) -> AccessTokens:
+        return AccessTokens(self._keys)
+
+    @cached_property
     def invitations(self) -> InvitationTokens:
         return InvitationTokens(self._keys)
+
+    @cached_property
+    def sessions(self) -> SessionService:
+        return SessionService(
+            database=self.database,
+            passwords=self.passwords,
+            access=self.access_tokens,
+            box=SecretBox(self._keys.key("staff-second-factor")),
+            clock=self.clock,
+        )
 
     @cached_property
     def accounts(self) -> AccountService:

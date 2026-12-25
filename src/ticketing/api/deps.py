@@ -7,8 +7,15 @@ thread, and under load that costs more than the function does.
 from typing import Annotated
 
 from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ticketing.container import Container
+from ticketing.core.access import Principal
+from ticketing.core.errors import (
+    AuthenticationError,
+)
+
+_bearer = HTTPBearer(auto_error=False, description="A staff member's access token")
 
 
 async def get_container(request: Request) -> Container:
@@ -26,3 +33,15 @@ async def client_address(request: Request) -> str:
 
 
 Address = Annotated[str, Depends(client_address)]
+
+
+async def signed_in(
+    container: Wired,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> Principal:
+    if credentials is None:
+        raise AuthenticationError("sign in first")
+    return container.access_tokens.read(credentials.credentials, now=container.clock())
+
+
+SignedInStaff = Annotated[Principal, Depends(signed_in)]

@@ -11,6 +11,15 @@ from tests.support.settings import DATABASE
 from ticketing.container import Container
 
 
+async def test_a_wrong_request_is_told_what_is_wrong_and_not_what_it_sent(
+    api: httpx.AsyncClient,
+) -> None:
+    answer = await api.post("/v1/staff/sign-in", json={"email": "x", "password": ["my secret"]})
+    assert (answer.status_code, answer.json()["code"]) == (422, "invalid_request")
+    assert "my secret" not in answer.text
+    assert {field["where"] for field in answer.json()["fields"]} == {"body.email", "body.password"}
+
+
 async def test_what_buyers_sent_does_not_get_into_the_log_with_an_error(web: Container) -> None:
     with pytest.raises(DBAPIError) as raised:
         async with web.database.as_nobody() as session:

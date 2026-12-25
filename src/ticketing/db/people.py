@@ -1,20 +1,50 @@
 """Statements about organisers, their staff and their sessions."""
 
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ticketing.db.models import (
     AuditEntry,
+    RecoveryCode,
     Staff,
 )
+
+
+async def organiser_of_staff(session: AsyncSession, email: str) -> UUID | None:
+    found: UUID | None = await session.scalar(
+        text("SELECT lookup.organiser_of_staff(:email)"), {"email": email}
+    )
+    return found
+
+
+async def staff_by_email(session: AsyncSession, email: str) -> Staff | None:
+    return await session.scalar(select(Staff).where(Staff.email == email))
 
 
 async def staff_member(
     session: AsyncSession, staff_id: UUID, *, lock: bool = False
 ) -> Staff | None:
     return await session.get(Staff, staff_id, with_for_update=lock)
+
+
+async def spend_recovery_code(
+    session: AsyncSession, staff_id: UUID, code_hash: bytes, *, now: datetime
+) -> bool:
+    spent = await session.scalar(
+        update(RecoveryCode)
+        .where(
+            RecoveryCode.staff_id == staff_id,
+            RecoveryCode.code_hash == code_hash,
+            RecoveryCode.used_at.is_(None),
+        )
+        .values(used_at=now)
+        .returning(RecoveryCode.staff_id)
+    )
+    return spent is not None
 
 
 async def record(

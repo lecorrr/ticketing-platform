@@ -3,17 +3,20 @@ a laptop and fail in the pipeline, where they have to run."""
 
 import os
 import socket
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import asyncpg
 import httpx
 import pytest
 
 from tests.support.clock import Clock
+from tests.support.people import Organiser, add_member
 from tests.support.settings import DATABASE, make_settings
 from ticketing.api.app import create_app
 from ticketing.container import Container
+from ticketing.core.access import Role
 from ticketing.db.migrations import upgrade
 
 SERVICES = {
@@ -95,6 +98,30 @@ async def api(web: Container, worker: Container) -> AsyncIterator[httpx.AsyncCli
     transport = httpx.ASGITransport(app=app, client=("203.0.113.7", 1234))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
+
+
+NewOrganiser = Callable[[], Awaitable[Organiser]]
+
+
+@pytest.fixture(scope="session")
+def new_organiser(worker: Container, web: Container, api: httpx.AsyncClient) -> NewOrganiser:
+    """Every test works with an organiser of its own, so tests do not see each other's data."""
+
+    async def make() -> Organiser:
+        from ticketing.db.models import Organiser as Row
+
+        organiser_id = uuid4()
+        async with worker.database.as_organiser(organiser_id) as session:
+            session.add(Row(id=organiser_id, name="Test Concerts", fee_bps=500))
+        owner = await add_member(web, api, organiser_id, Role.OWNER, fresh=True)
+        return Organiser(organiser_id, web, api, owner)
+
+    return make
+
+
+@pytest.fixture
+async def organiser(new_organiser: NewOrganiser) -> Organiser:
+    return await new_organiser()
 
 
 @pytest.fixture(autouse=True)

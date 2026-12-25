@@ -1,18 +1,29 @@
 """Staff: signing in, the second factor, colleagues and the audit log."""
 
+from datetime import datetime
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, status
 from pydantic import Field, SecretStr
 
-from ticketing.api.deps import Address, Wired
+from ticketing.api.deps import Address, SignedInStaff, Wired
 from ticketing.api.gate import Gated
-from ticketing.api.schemas import Body
+from ticketing.api.schemas import Answer, Body, Email
+from ticketing.core.access import ROLE_PERMISSIONS, Permission, Role
+from ticketing.services.sessions import SignedIn
 from ticketing.store import limits
 
 router = APIRouter(prefix="/v1/staff", tags=["staff"], route_class=Gated)
 
 Password = Annotated[SecretStr, Field(max_length=256)]
+Code = Annotated[str, Field(min_length=6, max_length=20)]
+
+
+class SignIn(Body):
+    email: Email
+    password: Password
+    code: Code | None = None
 
 
 class AcceptInvitation(Body):
@@ -20,7 +31,54 @@ class AcceptInvitation(Body):
     password: Password
 
 
+class Tokens(Answer):
+    access_token: str
+    refresh_token: str
+    expires_in_s: int
+    role: Role
+    # Whether refunds and the like can be done right now, without another code.
+    second_factor_fresh: bool
+
+
+class Me(Answer):
+    staff_id: UUID
+    organiser_id: UUID
+    role: Role
+    permissions: list[Permission]
+    second_factor_fresh: bool
+
+
+def _tokens(done: SignedIn, now: datetime) -> Tokens:
+    return Tokens(
+        access_token=done.access_token,
+        refresh_token=done.refresh_token,
+        expires_in_s=done.expires_in_s,
+        role=done.principal.role,
+        second_factor_fresh=done.principal.second_factor_fresh(now),
+    )
+
+
+@router.post("/sign-in")
+async def sign_in(body: SignIn, container: Wired, address: Address) -> Tokens:
+    await container.limiter.take(limits.SIGN_IN_FROM_ADDRESS, address)
+    # With the address in the key, a stranger who keeps failing cannot lock the owner out.
+    await container.limiter.take(limits.SIGN_IN_TO_ACCOUNT, f"{body.email}/{address}")
+    done = await container.sessions.sign_in(body.email, body.password.get_secret_value(), body.code)
+    return _tokens(done, container.clock())
+
+
 @router.post("/invitations/accept", status_code=status.HTTP_204_NO_CONTENT)
 async def accept_invitation(body: AcceptInvitation, container: Wired, address: Address) -> None:
     await container.limiter.take(limits.INVITATION, address)
     await container.accounts.accept_invitation(body.invitation, body.password.get_secret_value())
+
+
+@router.get("/me")
+async def me(principal: SignedInStaff, container: Wired) -> Me:
+    return Me(
+        staff_id=principal.staff_id,
+        organiser_id=principal.organiser_id,
+        role=principal.role,
+        permissions=sorted(ROLE_PERMISSIONS[principal.role]),
+        second_factor_fresh=principal.second_factor_fresh(container.clock()),
+    )

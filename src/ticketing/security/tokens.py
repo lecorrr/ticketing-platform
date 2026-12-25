@@ -2,15 +2,93 @@
 
 import base64
 import hmac
+import secrets
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from typing import Any
 from uuid import UUID
 
+import jwt
+
+from ticketing.core.access import Principal, Role
 from ticketing.core.errors import AuthenticationError
 from ticketing.security.keys import KeyRing
+
+_ALGORITHM = "HS256"
+ACCESS_LIFETIME = timedelta(minutes=10)
 
 
 def _encode(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+class SignedTokens:
+    """Short-lived signed claims of one kind. A token of another kind is refused: it is signed
+    with another key and names another audience."""
+
+    def __init__(self, keys: KeyRing, purpose: str) -> None:
+        self._key = keys.key(purpose)
+        self._purpose = purpose
+
+    def issue(self, claims: dict[str, Any], *, now: datetime, lifetime: timedelta) -> str:
+        return jwt.encode(
+            {**claims, "aud": self._purpose, "iat": now, "exp": now + lifetime},
+            self._key,
+            algorithm=_ALGORITHM,
+        )
+
+    def read(self, token: str, *, now: datetime) -> dict[str, Any]:
+        try:
+            claims: dict[str, Any] = jwt.decode(
+                token,
+                self._key,
+                algorithms=[_ALGORITHM],
+                audience=self._purpose,
+                options={
+                    "require": ["exp", "iat", "aud"],
+                    # Checked below, against the clock the program was given.
+                    "verify_exp": False,
+                    "verify_iat": False,
+                },
+            )
+        except jwt.InvalidTokenError as error:
+            raise AuthenticationError("this token is not valid") from error
+        if claims["exp"] <= now.timestamp():
+            raise AuthenticationError("this token has expired")
+        return claims
+
+
+class AccessTokens:
+    """What staff send with every request. The role inside is trusted for ten minutes at most;
+    after that the refresh reads it from the database again."""
+
+    def __init__(self, keys: KeyRing) -> None:
+        self._tokens = SignedTokens(keys, "staff-access")
+
+    def issue(self, principal: Principal, *, now: datetime) -> str:
+        fresh = principal.fresh_until
+        return self._tokens.issue(
+            {
+                "sub": str(principal.staff_id),
+                "org": str(principal.organiser_id),
+                "sid": str(principal.session_id),
+                "role": principal.role.value,
+                "fresh_until": int(fresh.timestamp()) if fresh else None,
+            },
+            now=now,
+            lifetime=ACCESS_LIFETIME,
+        )
+
+    def read(self, token: str, *, now: datetime) -> Principal:
+        claims = self._tokens.read(token, now=now)
+        fresh = claims["fresh_until"]
+        return Principal(
+            staff_id=UUID(claims["sub"]),
+            organiser_id=UUID(claims["org"]),
+            session_id=UUID(claims["sid"]),
+            role=Role(claims["role"]),
+            fresh_until=datetime.fromtimestamp(fresh, tz=UTC) if fresh else None,
+        )
 
 
 class ObjectTokens:
@@ -54,3 +132,14 @@ class InvitationTokens:
 
     def matches(self, token: str, staff_id: UUID, version: int) -> bool:
         return self._tokens.matches(token.partition(".")[2], staff_id, version)
+
+
+def new_refresh_token(organiser_id: UUID) -> str:
+    """The organiser's id in front says in whose rows to look for the token. Somebody who changes
+    it changes the token's hash too, and finds nothing."""
+    return f"{organiser_id.hex}.{_encode(secrets.token_bytes(32))}"
+
+
+def hash_token(token: str) -> bytes:
+    """Random tokens need no slow hash: there is nothing to guess."""
+    return sha256(token.encode()).digest()
