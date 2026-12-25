@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from playwright.async_api import Locator, Page, expect
+from playwright.async_api import Locator, Page, Route, expect
 
 from scripts.stand import MAILPIT, SIMULATORS, Buyer, eventually, letters_to
 from simulators.organiser import Organiser
@@ -79,6 +79,20 @@ async def test_a_seat_that_somebody_takes_leaves_the_choice(
     await expect(page.get_by_text("19 вільних")).to_be_visible()
     await expect(page.locator("ul.chosen li")).to_have_count(1)
     await hold(page)
+
+
+async def test_a_page_that_a_full_shop_sends_away_sees_the_map_change_all_the_same(
+    page: Page, event: str, api: httpx.AsyncClient
+) -> None:
+    async def full(route: Route) -> None:
+        await route.fulfill(status=503, headers={"retry-after": "2"})
+
+    await page.route(re.compile(r"/live$"), full, times=1)
+    async with page.expect_response(re.compile(r"/live$")):
+        await page.goto(f"/event.html?id={event}")
+    await expect(seat(page, 5)).to_be_visible()
+    await Buyer(api, f"{uuid4().hex}@example.com").hold(event, places=[5])
+    await expect(seat(page, 5)).to_have_class(re.compile("taken"), timeout=15_000)
 
 
 async def test_the_proxy_does_not_compress_the_live_map(api: httpx.AsyncClient, event: str) -> None:

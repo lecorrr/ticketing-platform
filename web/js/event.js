@@ -220,22 +220,37 @@ class Hall {
   }
 
   _follow(path) {
-    const stream = new EventSource(`${path}/live`);
     const readAgain = async (withinMs) => {
       // Every browser loses its stream in the same moment. They do not all ask at once.
       await sleep(Math.random() * withinMs);
       await this._readAvailability().catch(() => {});
     };
-    // What the server says is up to a second old, and the stream begins now. The second reading
-    // has what fell between the two.
-    stream.addEventListener("open", () => readAgain(300).then(() => sleep(1500)).then(() => readAgain(0)));
-    stream.addEventListener("resync", () => readAgain(2000));
-    stream.addEventListener("change", ({ data }) => {
-      const { taken, freed } = JSON.parse(data);
-      this._map.change(taken, freed);
-      this._mapChanged();
+    let isOver = false;
+    let stream;
+    const connect = () => {
+      stream = new EventSource(`${path}/live`);
+      // What the server says is up to a second old, and the stream begins now. The second reading
+      // has what fell between the two.
+      stream.addEventListener("open", () => readAgain(300).then(() => sleep(1500)).then(() => readAgain(0)));
+      stream.addEventListener("resync", () => readAgain(2000));
+      stream.addEventListener("change", ({ data }) => {
+        const { taken, freed } = JSON.parse(data);
+        this._map.change(taken, freed);
+        this._mapChanged();
+      });
+      // A stream that breaks is opened again by the browser. One that was refused is not, and a
+      // full shop refuses: the map would stand still from then on.
+      stream.addEventListener("error", async () => {
+        if (stream.readyState !== EventSource.CLOSED) return;
+        await sleep(2000 + Math.random() * 4000);
+        if (!isOver) connect();
+      });
+    };
+    connect();
+    this.passIsOver.then(() => {
+      isOver = true;
+      stream.close();
     });
-    this.passIsOver.then(() => stream.close());
   }
 
   // Holding what was chosen.
