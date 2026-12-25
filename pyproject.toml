@@ -93,6 +93,7 @@ max-args = 9
 "tests/**" = ["PT012", "S101", "S105", "S106", "S311", "S603", "S607", "PLR0913"]
 "scripts/**" = ["T20", "S603", "S607"]
 "simulators/**" = ["S311"]
+"simulators/demo.py" = ["T20"]
 "src/ticketing/cli.py" = ["T20"]
 
 [tool.mypy]

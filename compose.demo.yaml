@@ -44,6 +44,26 @@ services:
     mem_limit: 128m
     networks: [outside]
 
+  # Puts an organiser with four events into an empty shop, and ends.
+  demo:
+    <<: *local-tool
+    image: ticketing-simulators:${TAG:-0.1.0}
+    command: [simulators.demo]
+    restart: "no"
+    environment:
+      DEMO_API: http://web:8080
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?run "make env" first}
+      TICKETING_ENVIRONMENT: demo
+      TICKETING_PUBLIC_URL: ${TICKETING_PUBLIC_URL}
+      TICKETING_DATABASE_URL: postgresql://ticketing_worker:${WORKER_PASSWORD}@pgbouncer:6432/ticketing
+      TICKETING_REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      TICKETING_SECRET_KEY: ${TICKETING_SECRET_KEY}
+      TICKETING_TICKET_KEY: ${TICKETING_TICKET_KEY}
+    tmpfs: [/tmp]
+    networks: [data, outside]
+    depends_on:
+      web: {condition: service_healthy}
+
   api:
     depends_on:
       simulators: {condition: service_healthy}

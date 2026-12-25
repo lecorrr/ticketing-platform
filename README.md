@@ -11,7 +11,8 @@ get.**
 - **At the door** a phone checks tickets, also without a connection, and every ticket lets one person in.
 - **The state** gets a fiscal receipt for every sale and every return, through Checkbox.
 
-FastAPI, PostgreSQL, Redis, Celery on RabbitMQ.
+FastAPI, PostgreSQL, Redis, Celery on RabbitMQ. One command runs all of it on a laptop, with simulated banks that
+misbehave the way real ones do: they lose callbacks, send them twice, and send them in the wrong order.
 
 ```mermaid
 flowchart LR
@@ -23,4 +24,33 @@ flowchart LR
     Q --> K[Payments, refunds] --> PP
     Q --> C[Letters] --> M([Buyers' mail])
     Q --> F[Receipts] --> X([Checkbox])
+```
+
+## Run it
+
+Needs Linux, Docker 25 with Compose 2.24.4 or newer, `make`, [uv](https://docs.astral.sh/uv/) 0.11 and 3 GB of
+free memory. macOS with Docker Desktop should do as well; it has not been tried.
+
+```bash
+make env install
+```
+
+```bash
+make up
+```
+
+`make up` prints where the shop is (http://localhost:8080), where the letters arrive (http://localhost:8025), and
+how to sign in as an organiser. Buy a ticket. The bank's page is a simulated one and lets you choose whether the
+card is declined. Then:
+
+```bash
+make check     # format, lint, types, tests; needs "make services" first
+```
+
+`make` lists the rest.
+
+When you have seen enough, this gives back all the memory and disk:
+
+```bash
+make destroy
 ```

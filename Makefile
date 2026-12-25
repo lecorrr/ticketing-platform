@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
-.PHONY: help env up down install services services-down check lint types test format \
-	doctor
+.PHONY: help env up down destroy install services services-down check lint types test \
+	format doctor
 
 -include .env
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
@@ -16,6 +16,7 @@ help:
 	@echo "  env            write .env with new passwords and keys"
 	@echo "  up             build and run the whole system, with simulated payment providers"
 	@echo "  down           stop everything; the data is kept"
+	@echo "  destroy        give back all the disk and memory this project has taken"
 	@echo
 	@echo "To change it"
 	@echo "  install        install dependencies from uv.lock"
@@ -52,6 +53,9 @@ up:
 
 down:
 	docker compose --profile '*' down --remove-orphans
+
+destroy:
+	scripts/destroy.sh
 
 # --- to change it --------------------------------------------------------------------------------
 
