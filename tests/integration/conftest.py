@@ -10,6 +10,7 @@ import asyncpg
 import pytest
 
 from tests.support.settings import DATABASE
+from ticketing.db.migrations import upgrade
 
 SERVICES = {
     "PostgreSQL": os.environ.get("TEST_POSTGRES", "127.0.0.1:55432"),
@@ -40,3 +41,14 @@ async def superuser(services: None) -> AsyncIterator[asyncpg.Connection]:
     connection = await asyncpg.connect(f"{address}/{DATABASE}")
     yield connection
     await connection.close()
+
+
+@pytest.fixture(scope="session")
+async def migrated(superuser: asyncpg.Connection) -> str:
+    """The owner's address of a database with every migration applied."""
+    import asyncio
+
+    owner_url = f"postgresql://ticketing_owner:test@{SERVICES['PostgreSQL']}/{DATABASE}"
+    # Alembic starts an event loop of its own.
+    await asyncio.to_thread(upgrade, owner_url)
+    return owner_url

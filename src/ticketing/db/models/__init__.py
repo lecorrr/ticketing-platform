@@ -2,7 +2,21 @@
 grant; tests/integration/test_schema.py compares the two."""
 
 from ticketing.db.models.base import Base
+from ticketing.db.models.people import (
+    AuditEntry,
+    Organiser,
+    RecoveryCode,
+    RefreshToken,
+    Staff,
+    StaffSession,
+)
 
 __all__ = [
+    "AuditEntry",
     "Base",
+    "Organiser",
+    "RecoveryCode",
+    "RefreshToken",
+    "Staff",
+    "StaffSession",
 ]
