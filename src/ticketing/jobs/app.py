@@ -10,6 +10,7 @@ from celery.schedules import crontab
 from kombu.entity import Queue as BrokerQueue
 
 from ticketing.core.errors import ConfigError
+from ticketing.db.outbox import Message
 from ticketing.jobs.tasks import ANNOUNCED, SWEEPS, Job, Queue, Sweep
 
 # Where a message ends up that has killed its worker several times. Nothing reads it but people.
@@ -130,6 +131,11 @@ def declare_queues(app: Celery) -> None:
         connection.ensure_connection(max_retries=30, interval_start=1, interval_step=0)
         for queue in app.amqp.queues.values():
             queue(connection.default_channel).declare()
+
+
+def send(app: Celery, message: Message) -> None:
+    """Returns when RabbitMQ has it."""
+    app.send_task(message.topic.value, args=[str(name) for name in message.ids])
 
 
 @dataclass(frozen=True, slots=True)

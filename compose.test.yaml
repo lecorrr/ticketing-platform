@@ -46,3 +46,7 @@ services:
       interval: 30s
       start_period: 90s
       start_interval: 1s
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports: ["127.0.0.1:55025:1025", "127.0.0.1:55080:8025"]

@@ -15,6 +15,35 @@ def test_it_says_which_version_it_is(capsys: pytest.CaptureFixture[str]) -> None
     assert (end.value.code, capsys.readouterr().out) == (0, f"ticketing {__version__}\n")
 
 
+@pytest.mark.parametrize(
+    ("line", "problem"),
+    [
+        ("", "required: command"),
+        ("serve --port 70000", "between 1 and 65535"),
+        ("worker --concurrency 0", "at least 1"),
+        (
+            "create-organiser --name A --owner-email a@b.c --owner-name B --fee-percent 31",
+            "0 and 30",
+        ),
+        ("retry-receipts --organiser everybody", "invalid UUID value"),
+        ("reconcile --since yesterday", "invalid fromisoformat value"),
+        ("sell", "invalid choice"),
+    ],
+)
+def test_a_wrong_argument_is_named(
+    capsys: pytest.CaptureFixture[str], line: str, problem: str
+) -> None:
+    with pytest.raises(SystemExit) as end:
+        main(line.split())
+    assert end.value.code == 2
+    assert problem in capsys.readouterr().err
+
+
+def test_a_queue_that_does_not_exist_stops_the_worker(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["worker", "--queues", "letters,lettres"]) == 2
+    assert "no such queue: lettres; there are payments, sweeps" in capsys.readouterr().err
+
+
 def test_health_is_an_exit_code() -> None:
     assert main(["health", "http://127.0.0.1:1/metrics"]) == 1
 

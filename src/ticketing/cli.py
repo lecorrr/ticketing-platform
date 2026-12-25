@@ -35,10 +35,21 @@ def _parser() -> argparse.ArgumentParser:
     serve = add("serve", _serve, "answer HTTP requests")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=_port, default=8000)
+    worker = add("worker", _worker, "do background work")
+    worker.add_argument("--queues", default="", help="names with commas; all by default")
+    worker.add_argument("--concurrency", type=_positive, default=4)
+    scheduler = add("scheduler", _scheduler, "start recurring work; run exactly one")
+    scheduler.add_argument("--state", default="celerybeat-schedule", help="a file it writes")
+    add("relay", _relay, "hand messages from the database to RabbitMQ")
     migrate = add("migrate", _migrate, "bring the database schema up to date")
     migrate.add_argument("--to", default="head", help="a revision; the newest by default")
     health = add("health", _health, "exit with 0 if a process answers; for container checks")
     health.add_argument("url")
+    organiser = add("create-organiser", _create_organiser, "add an organiser and invite its owner")
+    organiser.add_argument("--name", required=True)
+    organiser.add_argument("--fee-percent", type=_percent, default=5.0)
+    organiser.add_argument("--owner-email", required=True)
+    organiser.add_argument("--owner-name", required=True)
     reset = add("reset-access", _reset_access, "a new invitation for somebody locked out")
     reset.add_argument("--email", required=True)
     add("verify", _verify, "check that no seat is sold twice and that all money is accounted for")
@@ -68,8 +79,31 @@ def _port(text: str) -> int:
     return value
 
 
+def _percent(text: str) -> float:
+    value = float(text)
+    if not 0 <= value <= 30:
+        raise argparse.ArgumentTypeError("has to be between 0 and 30")
+    return value
+
+
 def _serve(options: argparse.Namespace) -> int:
     commands.serve(host=options.host, port=options.port)
+    return 0
+
+
+def _worker(options: argparse.Namespace) -> int:
+    names = [name.strip() for name in options.queues.split(",") if name.strip()]
+    commands.work(queues=names, concurrency=options.concurrency)
+    return 0
+
+
+def _scheduler(options: argparse.Namespace) -> int:
+    commands.schedule(state=options.state)
+    return 0
+
+
+def _relay(_: argparse.Namespace) -> int:
+    commands.relay()
     return 0
 
 
@@ -80,6 +114,17 @@ def _migrate(options: argparse.Namespace) -> int:
 
 def _health(options: argparse.Namespace) -> int:
     return 0 if commands.health(url=options.url) else 1
+
+
+def _create_organiser(options: argparse.Namespace) -> int:
+    organiser_id, link = commands.create_organiser(
+        name=options.name,
+        fee_percent=options.fee_percent,
+        email=options.owner_email,
+        owner=options.owner_name,
+    )
+    print(f"organiser  {organiser_id}\ninvitation {link}")
+    return 0
 
 
 def _reset_access(options: argparse.Namespace) -> int:

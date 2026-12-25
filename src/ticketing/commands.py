@@ -7,15 +7,17 @@ counts, and `ticketing health` runs every few seconds and should not load all of
 import asyncio
 import json
 import logging
+import signal
 import socket
 import sys
 import tempfile
 import urllib.request
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
+from functools import partial
 from os import environ
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from ticketing import __version__
 from ticketing.core.errors import ConfigError
@@ -139,9 +141,55 @@ async def _check_before_work(container: "Container", *, needs_registrar: bool) -
     await container.close()
 
 
+def schedule(*, state: str) -> None:
+    from ticketing.jobs.app import create_celery, declare_queues
+
+    container = _start("scheduler")
+    app = create_celery(_broker(container))
+    declare_queues(app)
+    _serve_metrics(container)
+    app.Beat(schedule=state, loglevel="INFO", quiet=True).run()
+
+
+def relay() -> None:
+    from ticketing.jobs.app import create_celery, declare_queues, send
+    from ticketing.jobs.relay import Relay
+
+    container = _start("relay")
+    app = create_celery(_broker(container))
+    declare_queues(app)
+    _serve_metrics(container)
+
+    async def run(container: "Container") -> None:
+        await container.wait_for_database()
+        await Relay(
+            database=container.database,
+            publish=partial(send, app),
+            metrics=container.metrics,
+            clock=container.clock,
+        ).run()
+
+    _run_until_told(container, run)
+
+
 def _broker(container: "Container") -> str | None:
     url = container.settings.broker_url
     return url.get_secret_value() if url else None
+
+
+def _run_until_told(container: "Container", work: Callable[["Container"], Awaitable[None]]) -> None:
+    async def main() -> None:
+        running = asyncio.ensure_future(work(container))
+        for told in (signal.SIGTERM, signal.SIGINT):
+            asyncio.get_running_loop().add_signal_handler(told, running.cancel)
+        try:
+            await running
+        except asyncio.CancelledError:
+            log.info("stopped")
+        finally:
+            await container.close()
+
+    asyncio.run(main())
 
 
 def _once[T](work: Callable[["Container"], Awaitable[T]]) -> T:
@@ -178,6 +226,23 @@ def health(*, url: str) -> bool:
             return bool(answer.status == 200)
     except OSError:
         return False
+
+
+def create_organiser(*, name: str, fee_percent: float, email: str, owner: str) -> tuple[UUID, str]:
+    """Returns the organiser's id and the link with which the owner chooses a password."""
+    organiser_id = uuid4()
+
+    async def work(container: "Container") -> str:
+        token = await container.accounts.create_organiser(
+            organiser_id=organiser_id,
+            name=name,
+            fee_bps=round(fee_percent * 100),
+            email=email,
+            owner=owner,
+        )
+        return container.links.invitation(token)
+
+    return organiser_id, _once(work)
 
 
 def reset_access(*, email: str) -> str:

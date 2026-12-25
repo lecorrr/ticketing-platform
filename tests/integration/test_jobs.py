@@ -3,26 +3,37 @@ process of the program running for real."""
 
 import asyncio
 import math
+import signal
+import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
+import httpx
 import pytest
 from kombu.exceptions import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from simulators.organiser import Organiser as ApiOrganiser
 from tests.integration.conftest import SERVICES
+from tests.support.post import PostBox
 from tests.support.processes import Processes
 from tests.support.settings import DATABASE
+from tests.support.shows import PLAN
 from ticketing.container import Container
 from ticketing.core.errors import UnavailableError
 from ticketing.db.migrations import upgrade
 from ticketing.db.outbox import Message, Topic, announce
 from ticketing.jobs.app import (
+    DELIVERY_LIMIT,
+    DeadLetter,
     create_celery,
     declare_queues,
+    read_dead_letters,
+    send,
 )
 from ticketing.jobs.relay import Relay
 from ticketing.jobs.tasks import Job, Queue, Sweep
@@ -240,3 +251,197 @@ async def running(superuser: asyncpg.Connection) -> AsyncIterator[Processes]:
         for name in ("worker", "relay", "scheduler"):
             await processes.wait_for(name, "/metrics")
         yield processes
+
+
+async def eventually[T](look: Callable[[], Awaitable[T | None]], what: str) -> T:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if (found := await look()) is not None:
+            return found
+        await asyncio.sleep(0.1)
+    raise AssertionError(f"in twenty seconds {what} did not happen")
+
+
+@pytest.fixture(scope="module")
+async def client(running: Processes) -> AsyncIterator[httpx.AsyncClient]:
+    async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{running.ports['api']}") as made:
+        yield made
+
+
+@pytest.fixture(scope="module")
+async def event(running: Processes, client: httpx.AsyncClient) -> tuple[ApiOrganiser, str]:
+    email = f"{uuid4().hex}@example.com"
+    said = running.run(
+        "create-organiser", "--name", "Джерело", "--owner-email", email, "--owner-name", "Ірина"
+    )
+    owner = await ApiOrganiser.enrol(
+        client, invitation=said.split()[-1], email=email, password="nine green umbrellas"
+    )
+    hall = await owner.add_hall("Мала сцена", "Київ", "вул. Садова, 3", PLAN)
+    zones = [
+        {"name": "Сидячі", "price_kop": 50000, "covers": [{"section": "Партер"}]},
+        {"name": "Стоячі", "price_kop": 20000, "covers": [{"section": "Фан-зона"}]},
+    ]
+    return owner, await owner.put_on("Дерево роду", hall, zones, starts_in=timedelta(days=9))
+
+
+async def start_to_pay(
+    client: httpx.AsyncClient, event: str, place: int, provider: str
+) -> tuple[str, dict[str, str], dict[str, Any]]:
+    order = await client.post(
+        f"/v1/events/{event}/orders",
+        json={"email": f"{uuid4().hex}@example.com", "name": "Марко", "places": [place]},
+        headers={"idempotency-key": str(uuid4())},
+    )
+    assert order.status_code == 201, order.text
+    made = order.json()
+    path, headers = f"/v1/orders/{made['id']}", {"x-order-token": made["token"]}
+    form = await client.post(f"{path}/payments", json={"provider": provider}, headers=headers)
+    assert form.status_code == 201, form.text
+    return path, headers, form.json()
+
+
+async def pay(form: dict[str, Any]) -> None:
+    async with httpx.AsyncClient() as browser:
+        if form["method"] == "POST":
+            url = form["url"].replace("/api/3/checkout", "/sim/liqpay/pay")
+            paid = await browser.post(url, data=form["fields"])
+        else:
+            start, _, invoice = form["url"].partition("/pay/")
+            paid = await browser.post(f"{start}/sim/monobank/{invoice}/pay")
+        assert paid.json() == {"status": "success"}
+
+
+async def until_paid(
+    client: httpx.AsyncClient, path: str, headers: dict[str, str]
+) -> dict[str, Any]:
+    async def look() -> dict[str, Any] | None:
+        seen: dict[str, Any] = (await client.get(path, headers=headers)).json()
+        return seen if seen["status"] == "paid" else None
+
+    return await eventually(look, "the order was paid")
+
+
+@pytest.mark.parametrize("provider", ["liqpay", "monobank"])
+async def test_from_the_invitation_to_the_letter_with_the_tickets(
+    running: Processes, client: httpx.AsyncClient, event: tuple[ApiOrganiser, str], provider: str
+) -> None:
+    owner, event_id = event
+    place = {"liqpay": 1, "monobank": 2}[provider]
+    path, headers, form = await start_to_pay(client, event_id, place, provider)
+    await pay(form)
+    order = await until_paid(client, path, headers)
+
+    async def registered() -> str | None:
+        seen = await owner.call("GET", f"/v1/organiser{path.removeprefix('/v1')}")
+        code: str | None = seen["receipts"][0]["fiscal_code"]
+        return code
+
+    await eventually(registered, "the sale was registered")
+    async with httpx.AsyncClient() as mail:
+
+        async def arrived() -> dict[str, Any] | None:
+            letters = await PostBox(mail).letters_to(order["email"])
+            return letters[0] if letters else None
+
+        letter = await eventually(arrived, "the letter arrived")
+    assert "Дерево роду" in letter["Subject"]
+    assert len(letter["Attachments"]) == 1
+    # Sweeps would have found all of this later. It was the messages that did it now.
+    counted = running.tasks()
+    for topic in (Topic.HANDLE_CALLBACKS, Topic.REGISTER_RECEIPT, Topic.SEND_LETTER):
+        assert counted.get((topic.value, "done")), counted
+    assert not [task for task, result in counted if result == "failed"], running.log("worker")
+
+
+async def test_a_browser_sees_a_seat_go(
+    client: httpx.AsyncClient, event: tuple[ApiOrganiser, str]
+) -> None:
+    async with client.stream("GET", f"/v1/events/{event[1]}/live") as stream:
+        assert stream.headers["content-type"].startswith("text/event-stream")
+        lines = stream.aiter_lines()
+        assert await anext(lines) == "retry: 3000"
+        await start_to_pay(client, event[1], 13, "liqpay")
+        async with asyncio.timeout(5):
+            told = [line async for line in _until(lines, "data:")]
+    assert told[-2:] == ["event: change", 'data: {"taken":[13],"freed":[]}']
+
+
+async def _until(lines: AsyncIterator[str], start: str) -> AsyncIterator[str]:
+    async for line in lines:
+        yield line
+        if line.startswith(start):
+            return
+
+
+async def test_a_limit_is_for_one_visitor_and_not_for_everybody_behind_the_proxy(
+    client: httpx.AsyncClient,
+) -> None:
+    async def try_to_sign_in(address: str) -> int:
+        answer = await client.post(
+            "/v1/staff/sign-in",
+            json={"email": f"{uuid4().hex}@example.com", "password": "wrong"},
+            headers={"x-forwarded-for": address},
+        )
+        return answer.status_code
+
+    tries = [await try_to_sign_in("198.51.100.1") for _ in range(60)]
+    assert tries[0] == 401
+    assert tries[-1] == 429
+    assert await try_to_sign_in("198.51.100.2") == 401
+
+
+async def test_nothing_is_lost_when_a_worker_is_killed(
+    running: Processes, client: httpx.AsyncClient, event: tuple[ApiOrganiser, str]
+) -> None:
+    running.kill("worker")
+    started = [await start_to_pay(client, event[1], place, "monobank") for place in (3, 4, 5)]
+    for _, _, form in started:
+        await pay(form)
+    path, headers, _ = started[0]
+    assert (await client.get(path, headers=headers)).json()["status"] == "awaiting_payment"
+    running.start("worker")
+    for path, headers, _ in started:
+        await until_paid(client, path, headers)
+    assert "0 rules broken" in running.run("verify")
+    assert not [task for task, result in running.tasks() if result == "failed"]
+
+
+async def test_a_message_that_kills_whoever_takes_it_is_put_aside(running: Processes) -> None:
+    """Otherwise it would go round for ever and nobody behind it would be served."""
+    running.stop("scheduler")
+    running.stop("worker")
+    app = create_celery(f"amqp://test:test@{SERVICES['RabbitMQ']}//")
+    message = Message(datetime.now(tz=UTC), 1, Topic.CHECK_PAYMENT, uuid4(), uuid4(), None)
+    await asyncio.to_thread(send, app, message)
+    running.start("deadly worker")
+
+    async def put_aside() -> list[DeadLetter] | None:
+        return await asyncio.to_thread(read_dead_letters, app) or None
+
+    [letter] = await eventually(put_aside, "the message was put aside")
+    running.kill("deadly worker")
+    assert running.deaths.read_text().count("payments.check\n") == 1 + DELIVERY_LIMIT
+    assert (letter.task, letter.queue) == ("payments.check", "payments")
+    assert letter.ids == [str(name) for name in message.ids]
+    assert abs(datetime.now(tz=UTC) - letter.put_aside_at) < timedelta(minutes=1)
+
+    # RabbitMQ would drop it by itself after the twentieth look.
+    for _ in range(25):
+        assert await put_aside() == [letter]
+    shown = running.run("dead-letters")
+    assert letter.ids[1] in shown
+    assert shown.endswith("\n1 dead letters\n")
+    assert running.run("dead-letters", "--drop").endswith("\n1 dead letters, now deleted\n")
+    assert running.run("dead-letters") == "0 dead letters\n"
+
+
+async def test_every_process_stops_when_told_to(running: Processes) -> None:
+    running.start("worker")
+    running.start("scheduler")
+    for name in ("worker", "scheduler"):
+        await running.wait_for(name, "/metrics")
+    for name in ("scheduler", "relay", "worker", "api"):
+        # uvicorn answers what it was asked, and then ends by the signal it was sent.
+        assert running.stop(name) in (0, -signal.SIGTERM), running.log(name)[-2000:]
+    assert '"message": "stopped"' in running.log("api")
