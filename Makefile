@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
-.PHONY: help env up observe down smoke pages load drill accident destroy install \
-	services services-down check lint types test contract format plans alerts mutate doctor \
-	deploy rollback backup restore
+.PHONY: help env up observe down smoke pages load drill accident destroy install services \
+	services-down check lint types test contract format plans alerts mutate audit doctor deploy \
+	rollback backup restore
 
 -include .env
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
@@ -43,6 +43,7 @@ help:
 	@echo "  plans          read the query plans on a database with 285,600 orders"
 	@echo "  alerts         test the alert rules"
 	@echo "  mutate         break the core on purpose, line by line, and see if a test notices"
+	@echo "  audit          look for known vulnerabilities in the dependencies"
 	@echo
 	@echo "On a server (docs/runbook.md)"
 	@echo "  env            write .env for a server, to be filled in: FOR=server"
@@ -166,6 +167,14 @@ mutate:
 	@cat mutants/unnoticed.txt
 	@test "$$(wc -l < mutants/unnoticed.txt)" -le $(UNNOTICED) || { \
 		echo "More than $(UNNOTICED) go unnoticed. To see one: uv run mutmut show NAME"; exit 1; }
+
+# Accepted for now:
+#   CVE-2026-137940   ImageMath of Pillow, which fpdf2 brings along, on a crafted picture. This
+#                     program opens no pictures. There was no fixed release on 2026-12-24.
+audit:
+	uv export --quiet --locked --no-default-groups --no-emit-project --output-file .audit.txt
+	uvx pip-audit==2.10.1 --disable-pip --require-hashes --requirement .audit.txt \
+		--ignore-vuln CVE-2026-137940
 
 # --- on a server ---------------------------------------------------------------------------------
 
