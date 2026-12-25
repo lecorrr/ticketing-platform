@@ -5,6 +5,7 @@ For whoever keeps the shop open. Commands are typed in the project's folder on t
 
 - [First start of a server](#first-start-of-a-server)
 - [A new version](#a-new-version)
+- [Before a big sale](#before-a-big-sale)
 - [Alerts](#alerts)
 - [Restore](#restore)
 - [People and their access](#people-and-their-access)
@@ -132,6 +133,23 @@ docker compose restart pgbouncer
 **The images of others** (PostgreSQL, Redis, Caddy …) are named in `compose.yaml` with their versions.
 After a change there, `docker compose up --detach --wait` replaces those that differ. A new major version
 of PostgreSQL does not read the old files; that is a project of its own.
+
+## Before a big sale
+
+Expect more people than seats in the first minute? Give the event a waiting room before it is published:
+`"waiting_room": true` and `"shoppers"`, how many may choose seats at the same time. With 4 processors, 75
+sold 3,000 seats in a minute and a half and nobody saw an error ([load test](load-test.md)). Twice the
+processors, twice the shoppers.
+
+More web processes help when the machine has processors to spare:
+
+```bash
+docker compose up --detach --no-recreate --scale api=4
+```
+
+Tell Checkbox about it if you expect more than 2,500 orders an hour. Receipts would come late, tickets not.
+
+Watch the dashboard "Sale". Its first row is what buyers feel.
 
 ## Alerts
 
