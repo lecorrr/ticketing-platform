@@ -1,5 +1,6 @@
 # The whole system on one machine. On a laptop compose.demo.yaml comes on top of it, with simulated
-# payment providers and a mail catcher. COMPOSE_FILE in .env says so.
+# payment providers and a mail catcher. On a server compose.server.yaml does, with the ports for
+# HTTPS (docs/runbook.md). COMPOSE_FILE in .env says which.
 #
 # Every container runs without root and without capabilities, on a read-only disk, and has a
 # health check. Only `web` can be reached from outside.

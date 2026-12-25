@@ -27,6 +27,9 @@ jobs:
       - run: make install services
       - run: make check
       - run: make alerts
+      # Nothing here runs with a server's settings, so this at least reads them.
+      - run: make env FOR=server
+      - run: docker compose --profile '*' config --quiet
 
   # The whole system, built from this commit, used, and then broken.
   system:

@@ -1,0 +1,13 @@
+# On a server, with COMPOSE_FILE=compose.yaml:compose.server.yaml and SITE_ADDRESS=tickets.example.com
+# in .env. Caddy fetches a certificate for that name and renews it, for which it has to be reachable
+# from outside on both ports.
+services:
+  web:
+    ports: !override
+      - 80:80
+      - 443:443
+      - 443:443/udp
+    networks:
+      outside:
+        # The other containers find it under its public name without leaving the machine.
+        aliases: ["${SITE_ADDRESS:?the domain name of the shop}"]

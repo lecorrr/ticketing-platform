@@ -43,6 +43,7 @@ help:
 	@echo "  alerts         test the alert rules"
 	@echo
 	@echo "On a server (docs/runbook.md)"
+	@echo "  env            write .env for a server, to be filled in: FOR=server"
 	@echo "  doctor         check the settings and everything the program connects to"
 	@echo "  deploy         another version, without a pause: TO=1.1.0"
 	@echo "  rollback       the version before"

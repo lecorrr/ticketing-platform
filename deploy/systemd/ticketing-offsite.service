@@ -1,0 +1,12 @@
+# What PostgreSQL's log has gained goes to the other place. How to install: docs/runbook.md
+[Unit]
+Description=Send the ticketing database's log away
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/ticketing
+ExecStart=/srv/ticketing/scripts/backup.sh --send
+TimeoutStartSec=30min

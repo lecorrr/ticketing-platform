@@ -3,10 +3,87 @@
 For whoever keeps the shop open. Commands are typed in the project's folder on the server.
 `make help` lists the short ones, and `docker compose run --rm tool --help` those of the program.
 
+- [First start of a server](#first-start-of-a-server)
 - [A new version](#a-new-version)
 - [Alerts](#alerts)
 - [Restore](#restore)
+- [People and their access](#people-and-their-access)
+- [Passwords and keys](#passwords-and-keys)
 - [What takes up space](#what-takes-up-space)
+
+## First start of a server
+
+What it takes: Linux with Docker 25 and Compose 2.24.4 or newer, `make`, 4 processors, 8 GB of memory, 40 GB
+of disk, ports 80 and 443 open to the world, and a domain name that points there. The server lets nobody
+in with a password (SSH keys only, no root), has a firewall that allows SSH, 80 and 443, and installs
+security updates by itself. Whoever is in the group `docker` is root there.
+
+Redis wants this, or saving its data can fail when memory is short:
+
+```bash
+echo vm.overcommit_memory=1 | sudo tee /etc/sysctl.d/60-redis.conf && sudo sysctl --system
+```
+
+1. Put the project into `/srv/ticketing`. The timers below expect it there.
+2. Write `.env`. It prints the lines that are yours to fill in; `.env.server.example` explains them.
+
+   ```bash
+   make env FOR=server
+   ```
+
+3. Keep a copy of `.env` in a password manager. Without `RESTIC_PASSWORD` the backups are noise, and
+   without `TICKETING_TICKET_KEY` the tickets that are sold are worth nothing at the door.
+4. Start. A line that still says `CHANGE-ME` stops the program, and it names the line.
+
+   ```bash
+   make up
+   ```
+
+5. Ask whether everything it needs answers: the database, the mail server, LiqPay, monobank and Checkbox
+   with your keys, and the certificate as a browser sees it.
+
+   ```bash
+   make doctor
+   ```
+
+6. Let the first organiser in. This prints a link to choose a password with, and mails it too.
+
+   ```bash
+   docker compose run --rm tool create-organiser --name "Theatre" --fee-percent 5 --owner-email olena@example.com --owner-name "Olena"
+   ```
+
+7. Backups every night, and every minute what has been added since.
+
+   ```bash
+   sudo cp deploy/systemd/ticketing-* /etc/systemd/system/ && sudo systemctl daemon-reload
+   ```
+
+   ```bash
+   sudo systemctl enable --now ticketing-backup.timer ticketing-offsite.timer
+   ```
+
+   ```bash
+   make backup
+   ```
+
+8. Rehearse the way back once, before it is needed. It changes nothing that is in use.
+
+   ```bash
+   scripts/restore.sh --rehearse
+   ```
+
+9. Let somebody outside look at `https://your-domain/health/ready` every minute, such as an uptime
+   service. A machine that is dead cannot say so itself.
+
+The place for the backups should let this server add and not delete: an S3 bucket with object lock, or
+restic's rest-server with `--append-only`. Otherwise whoever breaks into the server takes the backups
+along. Old copies are then removed from another machine with `restic forget --prune`.
+
+Grafana, Prometheus and Jaeger listen on the server itself only. From your own computer:
+
+```bash
+ssh -L 3000:localhost:3000 -L 9090:localhost:9090 -L 16686:localhost:16686 your-server
+```
 
 ## A new version
 
@@ -231,6 +308,39 @@ scripts/restore.sh
 
 It prints the command that puts the database to use. After that everything starts, and the domain name
 has to point to the new machine.
+
+## People and their access
+
+- **Somebody lost the phone or the password**: another owner sends them a new invitation. If there is no
+  other owner: `docker compose run --rm tool reset-access --email …` prints a link. Be sure who is
+  asking; this is the way in for everybody who can convince you.
+- **Somebody leaves**: an owner disables them. Refunds and staff changes end at once, reading within ten
+  minutes. What they did stays in the audit log.
+- **A buyer lost the letter**: staff find the order by e-mail address and send the letter again.
+- **A buyer wants their data deleted**: there is no command. Orders are bookkeeping and have to be kept
+  for as long as the tax law says; ask a lawyer before deleting.
+
+## Passwords and keys
+
+All of them are in `.env`, readable for its owner only.
+
+| Name | Who uses it | To change it |
+|---|---|---|
+| `POSTGRES_`, `OWNER_`, `API_`, `WORKER_PASSWORD` | PostgreSQL, PgBouncer and the program | First in the database (below), then in `.env`, then `docker compose up --detach --wait` |
+| `RABBITMQ_PASSWORD` | the program | `docker compose exec rabbitmq rabbitmqctl change_password ticketing …`, then as above |
+| `REDIS_PASSWORD` | the program | `.env`, then as above |
+| `LIQPAY_`, `MONOBANK_`, `CHECKBOX_…` | the program | In the provider's cabinet, then as above. LiqPay signs with the key itself: callbacks that are on their way at that moment are refused, and the payments are asked about instead |
+| `TICKETING_SECRET_KEY` | the program | `.env`, then as above. Everybody is signed out, links in letters stop working, and staff with a second factor need `reset-access` |
+| `TICKETING_TICKET_KEY` | the program | Only when every event with sold tickets is over: the door refuses what the old key has signed |
+| `RESTIC_PASSWORD` | backups | `restic key add`, then `restic key remove` for the old one |
+| `GRAFANA_PASSWORD` | people | In Grafana |
+
+```bash
+docker compose exec postgres psql -U postgres -c "ALTER ROLE ticketing_api PASSWORD '…'"
+```
+
+Changing all the internal ones together took 29 seconds. For about 15 of them visitors were told to try
+again, so do it at night.
 
 ## What takes up space
 

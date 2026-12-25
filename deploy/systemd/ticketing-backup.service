@@ -1,0 +1,12 @@
+# A whole copy of the database, read back and sent away. How to install: docs/runbook.md
+[Unit]
+Description=Copy of the ticketing database
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/ticketing
+ExecStart=/srv/ticketing/scripts/backup.sh
+TimeoutStartSec=2h

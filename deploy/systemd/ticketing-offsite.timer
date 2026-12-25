@@ -1,0 +1,9 @@
+[Unit]
+Description=Every minute, counted from the end of the last time
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target
