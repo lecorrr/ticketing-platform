@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.0.1
+
+Repairs what a stress test found: thousands of people who only look at the seat map, an event with hundreds of
+orders that is cancelled, and parts that hang instead of dying. No migration; `make deploy TO=1.0.1` is enough, and
+since the proxy changes too, its port is closed for a moment.
+
+- 300 open seat maps used up the proxy's memory, and the kernel ended it: each one took 1 to 1.7 MB, because the
+  proxy compressed it. Now it is 0.12 MB, and the shop holds 6,000 of them. Who comes after that is asked to come
+  back in a few seconds.
+- The refunds of a cancelled event and the banks' answers to them locked the same two rows in opposite order, and
+  some of the money went back a minute or two late. Now one waits for the other.
+- When seats go fast, a map gets one message in half a second with all of them, and not one for each seat.
+- A page that was refused its live map tries again. Before, it showed old seats until it was reloaded.
+- When the shop is full, the page goes on trying for more than a minute, as the crowd of the load test always did.
+  Before, it gave up after half a minute.
+- A web process can have 10,000 connections open. Since Docker 29 it was 1,024.
+- A worker's processes are replaced before the container is too small for them, and not only at a size that never
+  fitted.
+- `make accident` makes a backup first if there is none yet. On a fresh demo it had nothing to go back to.
+- `make load` and the other scripts can run as often as you like. The shop admits ten new organisers in 15 minutes
+  from one address, and they all came from the same.
+- `make pages` fetches the browser again if a download broke off.
+- New: `make stress`, `make evening`, people who only look (`make load WATCHING=3000`), and five drills: the proxy
+  dies, everything dies at once, and PostgreSQL, Redis or RabbitMQ stands still for ten seconds.
+
 ## 1.0.0
 
 The first version.

@@ -11,7 +11,7 @@ x-local-tool: &local-tool
 services:
   simulators:
     <<: *local-tool
-    image: ticketing-simulators:${TAG:-1.0.0}
+    image: ticketing-simulators:${TAG:-1.0.1}
     build:
       context: .
       target: simulators
@@ -49,7 +49,7 @@ services:
   # Puts an organiser with four events into an empty shop, and ends.
   demo:
     <<: *local-tool
-    image: ticketing-simulators:${TAG:-1.0.0}
+    image: ticketing-simulators:${TAG:-1.0.1}
     command: [simulators.demo]
     restart: "no"
     environment:
