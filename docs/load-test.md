@@ -1,6 +1,7 @@
 # Load test
 
-`make load BUYERS=600 WITHIN=30 SEATS=3000 WAITING_ROOM=75`
+`make load BUYERS=600 WITHIN=30 SEATS=3000 WAITING_ROOM=75 WATCHING=3000` lets one crowd in, `make stress` one
+after another until the machine is full.
 
 Tickets for a hall go on sale and a crowd arrives, evenly over half a minute. Every buyer opens the page,
 picks two seats next to each other, mostly near the stage like everybody else, pays at the simulated bank
@@ -34,6 +35,46 @@ so one second is as good as "after the bank" can get here.
 - A buyer costs 0.24 s of processor time over all containers, a third of it for the letter with the tickets as a
   PDF.
 
+## People who only look
+
+For everybody who buys there are several who only have the seat map open, and each seat that goes has to disappear
+from all their screens. 600 buyers in 30 seconds, without and with 3,000 onlookers:
+
+| | Seats held | Tickets in the mail | A seat gone from every screen |
+|---|---|---|---|
+| Nobody looks on | 30 / 163 ms | 11 / 12 s | |
+| 3,000 look on | 58 / 293 ms | 15 / 17 s | 0.7 / 1.5 s, of 93,000 times |
+
+With the dashboards on the same machine as well, it was up to 0.9 / 2.2 s.
+
+A web process admits 3,000 maps, and an open map takes 0.12 MB of the proxy's memory. The next visitor sees the
+seats as well, and the page asks for its stream again after a few seconds.
+
+## Until the machine is full, and beyond
+
+`make stress` on the same machine, with the crowd on it too, four times. It goes up in steps until a crowd has to
+wait longer than we promise, and then lets in twice as many. Unless the row says otherwise there are seats for
+everybody:
+
+| Crowd | Seats held | Tickets in the mail | Told to come back | Errors |
+|---|---|---|---|---|
+| 600 in 30 s, twelve times | 0.03 to 0.05 / 0.1 to 0.3 s | 6 to 16 / 9 to 17 s | 0 | 0 |
+| 900 in 30 s, four times | 0.14 to 0.23 / 0.6 to 5.2 s | 27 to 29 / 30 to 34 s | 0 to 77 | 0 |
+| 1,350 in 30 s, twice | 0.5 to 1.0 / 16 to 18 s | 42 to 48 / 47 to 52 s | 1,938 and 2,883 | 0 |
+| 1,800 in 30 s, twice | 1.9 to 2.0 / 27 to 32 s | 64 to 70 / 66 to 74 s | 4,516 and 5,128 | 0 |
+| 2,700 in 30 s, three times | 2.7 to 4.6 / 41 to 53 s | 70 to 126 / 77 to 131 s | 7,388 to 20,011 | 0 |
+| 3,000 in 30 s, 75 of them at a time | 0.05 to 0.07 / 0.4 to 0.7 s | 29 to 43 / 39 to 49 s | 0 to 152 | 0 |
+| 600 in 30 s, and 3,000 look on | 0.11 to 0.15 / 0.4 to 0.7 s | 21 to 22 / 22 to 23 s | 0 | 0 |
+| 600 a minute, for as long as you like | 0.02 to 0.03 / 0.1 s | within a second, 99 of 100 | 0 | 0 |
+| 2,000 in 10 s for 200 seats | 0.06 to 0.19 / 0.7 to 1.2 s | 5 to 6 / 6 to 8 s | 2,654 to 4,509 | 0 |
+
+Afterwards the usual 600 are served as fast as at the beginning, no rule is broken, and no container had to be
+started again. With 600 a minute for 16 minutes, the memory of every container stayed level from the sixth on.
+
+A crowd of 2,700 is three times what this machine can serve, and it runs on the same four processors. Two to four of
+its 45,000 requests ended badly each time: no answer within 20 seconds, or "come back" for the twentieth time. The
+page sends a request again that had no answer, and nobody had paid for nothing.
+
 ## What it found
 
 The first version answered 2,000 buyers with 3,814 errors and sold seats to 79 of them. What was in the way,
@@ -56,6 +97,22 @@ in the order in which it showed:
 A profiler (`py-spy`), the traces and the processor time per container showed the first four, the drills the next
 four. The last three came up when the finished version was measured once more, from an unpacked archive. The
 dashboard knew better than this page.
+
+Version 1.0.0 looked finished, and yet this crowd only bought and went home. Three questions were left: what about
+those who only look, what comes after the sale, and what does a part do that hangs? They found this:
+
+| Found in 1.0.0 | Changed | Effect |
+|---|---|---|
+| The proxy compressed every live map and kept 1 to 1.7 MB for each. At 300 open maps the kernel ended it, and with it the shop | `Cache-Control: no-transform` on the stream, 1 GB for the proxy, 3,000 maps to a web process | 0.12 MB each; 8,000 visitors at once get a map or a polite refusal |
+| Each seat went to each map as a message of its own, and all followers were served in one go | What changed in half a second is one message; 50 followers at a time | with 3,000 looking on, seats held in 58 / 293 ms. Before, 123 / 693 ms in one run and 335 / 2,400 ms in another |
+| A cancelled event with 200 orders: the refund locked the payment and then the order, the bank's callback the order and then the payment. 11 deadlocks | Always the order first | everybody had the money after 7 s, not after 100 s |
+| Since Docker 29, a container gets 1,024 open files, and so many maps are open soon | A web process asks for 10,000 itself | |
+| A page that was refused its live map never asked again | It asks after 2 to 6 seconds | |
+| The page gave up after being asked to come back eight times, about half a minute. The crowd of this test did so twenty times, so it never showed | Twenty times for both, and a test compares them | |
+
+The crowd had its own mistakes. On a machine that is full, k6 notices late that the half minute is over: 2,969 came
+instead of 2,700. And a buyer whose bank did not answer went on waiting for tickets instead of pressing the button
+again. Now exactly as many come as were asked for, and each of them is accounted for at the end.
 
 ## Query plans
 

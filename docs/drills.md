@@ -2,27 +2,42 @@
 
 `make drill` breaks the running system during a sale, one part after another, and measures what buyers notice.
 Five buyers a second hold two seats each, pay, and wait for their tickets. A part is killed the hard way
-(`SIGKILL`, as when a machine dies), and afterwards every buyer who paid is asked for their tickets and
-`ticketing verify` for the books. The pipeline runs it on every push.
+(`SIGKILL`, as when a machine dies) or stands still for ten seconds, which is worse, because nobody is told.
+Afterwards every buyer who paid is asked for their tickets and `ticketing verify` for the books. The pipeline runs
+it on every push.
 
-Measured on 24 December 2026, on one machine with 4 processors, twice; these are the worse numbers of the two.
+Measured on 24 December 2026, on one machine with 4 processors, at least three times, also right after a stress test
+with 26,000 tickets in the database. These are the worst numbers of all runs.
 **Nobody who paid was left without tickets, and no rule was broken, in any of them.**
 
 | Drill | Requests that failed | Longest wait | Tickets, at the latest, after paying |
 |---|---|---|---|
-| Another version, and back again | 0, with 364 and 376 buyers | 0.1 s | 3.1 s |
-| One of two web processes dies | 0 | 1.1 s | 2.4 s |
-| The worker that settles payments dies | 0 | 0.1 s | 3.1 s |
-| The relay between database and RabbitMQ dies | 0 | 0.3 s | 2.1 s |
-| RabbitMQ dies | 0 | 0.1 s | 6.2 s |
+| Another version, and back again | 0, with 346 to 376 buyers | 0.2 s | 4.1 s |
+| One of two web processes dies | 0 | 1.2 s | 2.4 s |
+| The worker that settles payments dies | 0 | 0.4 s | 4.2 s |
+| The relay between database and RabbitMQ dies | 0 | 0.4 s | 3.1 s |
+| RabbitMQ dies | 0 | 0.3 s | 7.2 s |
 | Redis dies | 7: "try again", for 0.4 s | 3.1 s | 1.4 s |
-| PgBouncer dies | 8: "try again", for 0.2 s | 3.2 s | 4.4 s |
-| PostgreSQL dies | 0 | 1.3 s | 2.5 s |
+| PgBouncer dies | 8: "try again", for 0.2 s | 3.2 s | 6.1 s |
+| PostgreSQL dies | 10: "try again", for 1.8 s | 3.4 s | 4.4 s |
 | No callback comes for 15 seconds | 0 | 0.1 s | 3.1 s |
+| The proxy dies | 13: no answer, for 0.5 s | 1.4 s | 4.1 s |
+| Everything dies in the same moment | 54: no answer or "try again", for 7.5 s | 8.6 s | 9.9 s |
+| Redis stands still for 10 seconds | 67: "try again", for 8.0 s | 10.2 s | 2.3 s |
+| RabbitMQ stands still for 10 seconds | 0 | 0.1 s | 10.3 s |
+| PostgreSQL stands still for 10 seconds | 22: "try again", for 4.8 s | 11.3 s | 12.1 s |
 
 A deploy took 31 to 34 seconds, and so did the way back. When the pages or the proxy change too, their port is
 closed for a moment: 6 requests within 0.3 seconds had to be sent again, which the page does by itself, and nobody
 waited longer than a second.
+
+## The evening after the sale
+
+`make evening` sells 200 orders for each of two events. For one the doors open, and every ticket is shown at two of
+them in the same moment: of 800 scans, 400 let somebody in and 400 said "already used", at 170 to 270 scans a second
+with 29 to 45 ms for one (99 of 100 within 45 to 79 ms). The other event is cancelled: all 200 buyers had their money
+after 7 to 10 seconds and the letter after 10 to 14. Nobody got more back than they had paid, and the books are the
+same as the banks'.
 
 ## A release that cannot start
 
@@ -44,8 +59,8 @@ Then it does what [the runbook](runbook.md#restore) says, in one of two ways.
 
 | Way | Took | Nobody could buy for | Had to choose seats again | Had paid for nothing |
 |---|---|---|---|---|
-| Repair: the state before is brought back beside the running database, and the wrecked rows are copied over | 16 s | 0.1 s | 0 of 169 buyers | 0 |
-| Go back: the shop closes, and the whole database goes back to the last good second | 49 s | 28.2 s | 5 of 345 | 42, all 42 named by `reconcile` for sending back |
+| Repair: the state before is brought back beside the running database, and the wrecked rows are copied over | 16 s | 1.7 s | 0 of 164 buyers | 0 |
+| Go back: the shop closes, and the whole database goes back to the last good second | 49 s | 28.9 s | 6 of 301 | 45, all 45 named by `reconcile` for sending back |
 
 Repairing is better in every column. Going back is for a disaster that leaves nothing to repair.
 
