@@ -52,6 +52,13 @@ async def happen() -> Accident:
     return Accident(last_good, wrecked_at, int(tickets))
 
 
+async def have_a_backup() -> None:
+    """A server's timer has made one long ago. A demo has none until somebody asks for it."""
+    if not query("SELECT 1 FROM base_backups LIMIT 1"):
+        await asyncio.to_thread(run, "sh", "scripts/backup.sh")
+        print("made the first backup of this database", flush=True)
+
+
 async def bring_back(moment: str) -> str:
     """Returns the volume with the database as it was."""
     printed = await asyncio.to_thread(run, "sh", "scripts/restore.sh", "--to", moment)
@@ -126,6 +133,7 @@ async def main() -> int:
     )
     parser.add_argument("how", choices=["repair", "go-back"])
     how = parser.parse_args().how
+    await have_a_backup()
     unknown = await asyncio.to_thread(paid_and_unknown) if how == "go-back" else set()
     event = await put_on(2000)
     crowd = Crowd(event, await pairs_in(event))
