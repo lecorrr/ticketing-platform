@@ -1,6 +1,8 @@
 """Whatever a provider, a network or a buyer does, the buyer ends up with the tickets or with the
 money. After every test here the books are checked against every rule in db/reports.py."""
 
+from collections.abc import AsyncIterator
+
 import asyncpg
 import httpx
 import pytest
@@ -13,6 +15,13 @@ from ticketing.container import Container
 from ticketing.core.payments import Provider
 
 BOTH = pytest.mark.parametrize("provider", ["liqpay", "monobank"])
+
+
+@pytest.fixture(autouse=True)
+async def _everything_adds_up(worker: Container) -> AsyncIterator[None]:
+    yield
+    _, broken = await worker.reports.verify()
+    assert not broken
 
 
 async def ledger(superuser: asyncpg.Connection, purchase: Purchase) -> dict[str, int]:

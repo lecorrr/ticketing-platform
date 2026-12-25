@@ -24,6 +24,10 @@ async def organiser_of_staff(session: AsyncSession, email: str) -> UUID | None:
     return found
 
 
+async def all_organisers(session: AsyncSession) -> list[UUID]:
+    return list(await session.scalars(text("SELECT * FROM lookup.organisers()")))
+
+
 async def staff_by_email(session: AsyncSession, email: str) -> Staff | None:
     return await session.scalar(select(Staff).where(Staff.email == email))
 

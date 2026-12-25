@@ -28,6 +28,7 @@ from ticketing.services.links import Links
 from ticketing.services.orders import OrderService
 from ticketing.services.owners import Owners
 from ticketing.services.payments import PaymentService
+from ticketing.services.reports import ReportService
 from ticketing.services.sessions import SessionService
 from ticketing.services.settlement import Settlement
 from ticketing.services.waiting import WaitingService
@@ -229,3 +230,7 @@ class Container:
             callback_url=self.settings.callback_url or self.settings.public_url,
             time_to_pay=timedelta(minutes=self.settings.payment_minutes),
         )
+
+    @cached_property
+    def reports(self) -> ReportService:
+        return ReportService(database=self.database, metrics=self.metrics)

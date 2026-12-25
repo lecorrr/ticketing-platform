@@ -118,6 +118,12 @@ class Metrics:
             registry=self.registry,
             multiprocess_mode="livemax",
         )
+        self.broken_rules = Gauge(
+            "ticketing_broken_rules",
+            "Rules about seats and money that did not hold at the last look at all rows",
+            registry=self.registry,
+            multiprocess_mode="mostrecent",
+        )
         self.waiting = Counter(
             "ticketing_waiting_room_total",
             "Visitors of waiting rooms",
