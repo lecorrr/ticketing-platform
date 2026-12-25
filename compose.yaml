@@ -242,6 +242,32 @@ services:
     depends_on:
       backups-folder: {condition: service_completed_successfully}
 
+  # The database as it was, beside the one in use: scripts/restore.sh
+  restored:
+    <<: *hardened
+    profiles: [tools]
+    image: postgres:18.7-alpine
+    user: postgres
+    entrypoint: [sh, /etc/postgresql/restore.sh]
+    environment:
+      RESTORE_TO:
+    volumes:
+      - restored:/var/lib/postgresql
+      - backups:/backups:ro
+      - ./deploy/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./deploy/postgres/restore.sh:/etc/postgresql/restore.sh:ro
+    tmpfs: [/tmp, "/var/run/postgresql:uid=70,gid=70"]
+    shm_size: 256m
+    mem_limit: 1g
+    networks: [data]
+    healthcheck:
+      # It answers before it has caught up, and then only to those who read.
+      test: [CMD-SHELL, 'test "$$(psql -U postgres -Atc "SELECT pg_is_in_recovery()")" = f']
+      interval: 2s
+      timeout: 3s
+      retries: 1800
+    stop_grace_period: 60s
+
   # A new volume belongs to root, and the database does not run as root.
   backups-folder:
     <<: *hardened
@@ -405,7 +431,9 @@ networks:
           ip_range: ${SUBNET:-172.31.250}.128/25
 
 volumes:
-  database:
+  # scripts/restore.sh changes the name when a restored one takes over.
+  database: {name: "${DATABASE_VOLUME:-${COMPOSE_PROJECT_NAME}_database}"}
+  restored: {name: "${RESTORED_VOLUME:-${COMPOSE_PROJECT_NAME}_restored}"}
   backups:
   redis:
   rabbitmq:

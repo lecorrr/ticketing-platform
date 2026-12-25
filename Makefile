@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help env up observe down smoke pages load drill destroy install services \
-	services-down check lint types test format plans doctor deploy rollback backup
+	services-down check lint types test format plans doctor deploy rollback backup restore
 
 -include .env
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
@@ -42,6 +42,7 @@ help:
 	@echo "  deploy         another version, without a pause: TO=1.1.0"
 	@echo "  rollback       the version before"
 	@echo "  backup         a copy of the database, read back and sent away"
+	@echo "  restore        bring it back beside the running one: AT=2026-12-24T12:02:00Z"
 
 # --- on a laptop ---------------------------------------------------------------------------------
 
@@ -150,3 +151,6 @@ rollback:
 
 backup:
 	scripts/backup.sh
+
+restore:
+	scripts/restore.sh $(if $(AT),--to $(AT))
