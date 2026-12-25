@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.2
+
+After 35 minutes of `make stress` and every drill on a desktop with 12 cores. The shop itself is the same as 1.0.1.
+
+- The demo's mail catcher may use 512 MB instead of 128. It keeps the letters in memory and was at 92 % of its limit;
+  with a larger crowd the kernel would have ended it.
+- The README, the load test and the drills have that desktop's numbers, and next to them those of a machine with
+  4 processors.
+- The README says how much memory `make stress` takes.
+- The ports of the demo are in `.env`, and `make up`, `make smoke` and the other scripts go by it. Where 8025 was
+  taken the demo did not start, and with another port the scripts still looked for the letters there.
+- `make mutate` runs again. A test that came with 1.0.1 reads the load test, which was not copied for it.
+
 ## 1.0.1
 
 Repairs what a stress test found: thousands of people who only look at the seat map, an event with hundreds of

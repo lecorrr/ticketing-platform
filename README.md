@@ -1,5 +1,7 @@
 # ticketing-platform
 
+[![CI](https://github.com/lecorrr/ticketing-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/lecorrr/ticketing-platform/actions/workflows/ci.yml)
+
 [Українською](README.uk.md)
 
 At ten o'clock the tickets go on sale, and three thousand people want the same seats. This program sells

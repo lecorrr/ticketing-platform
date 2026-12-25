@@ -1,5 +1,7 @@
 # ticketing-platform
 
+[![CI](https://github.com/lecorrr/ticketing-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/lecorrr/ticketing-platform/actions/workflows/ci.yml)
+
 [In English](README.md)
 
 О десятій відкривається продаж, і три тисячі людей хочуть ті самі місця. Ця програма продає квитки, і дві речі

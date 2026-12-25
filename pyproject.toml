@@ -1,6 +1,6 @@
 [project]
 name = "ticketing-platform"
-version = "1.0.1"
+version = "1.0.2"
 description = "Sells event tickets when thousands of people want the same seats in the same minute: no seat is sold twice, and nobody pays for a seat they do not get"
 readme = "README.md"
 license = "MIT"
