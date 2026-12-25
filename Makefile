@@ -1,11 +1,13 @@
 .DEFAULT_GOAL := help
-.PHONY: help env up down smoke destroy install services services-down check lint types \
-	test format doctor
+.PHONY: help env up down smoke pages destroy install services services-down check lint \
+	types test format doctor
 
 -include .env
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
 # of the virtual environment's.
 unexport PYTHONPATH
+# In this folder, so that `make destroy` finds it.
+export PLAYWRIGHT_BROWSERS_PATH ?= $(CURDIR)/.browsers
 
 TEST_COMPOSE := docker compose --file compose.test.yaml
 TEST_PROCESSES ?= 4
@@ -16,6 +18,7 @@ help:
 	@echo "  env            write .env with new passwords and keys"
 	@echo "  up             build and run the whole system, with simulated payment providers"
 	@echo "  smoke          one buyer and one organiser, from the invitation to the refund"
+	@echo "  pages          the shop's pages in a real browser (downloads one, 280 MB)"
 	@echo "  down           stop everything; the data is kept"
 	@echo "  destroy        give back all the disk and memory this project has taken"
 	@echo
@@ -57,6 +60,12 @@ down:
 
 smoke:
 	uv run python -m scripts.smoke
+
+pages:
+	@test -d "$(PLAYWRIGHT_BROWSERS_PATH)" \
+		|| uv run --group browser playwright install --only-shell chromium
+	uv run --group browser mypy tests/browser/*.py
+	uv run --group browser pytest tests/browser -m browser
 
 destroy:
 	scripts/destroy.sh

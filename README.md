@@ -45,6 +45,7 @@ card is declined. Then:
 
 ```bash
 make smoke     # one evening from the organiser's invitation to the door, 25 s
+make pages     # the shop's pages in a real browser, 20 s
 make check     # format, lint, types, tests; needs "make services" first
 ```
 

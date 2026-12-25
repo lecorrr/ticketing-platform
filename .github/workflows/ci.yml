@@ -41,6 +41,7 @@ jobs:
       - run: make env install
       - run: make up
       - run: make smoke
+      - run: make pages
       - name: Logs
         if: failure()
         run: docker compose logs --no-color --tail 300
