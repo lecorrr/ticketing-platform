@@ -31,6 +31,7 @@ class Limit:
 
 SIGN_IN_FROM_ADDRESS = Limit("sign-in:address", 30, 900)
 SIGN_IN_TO_ACCOUNT = Limit("sign-in:account", 10, 900)
+SECOND_FACTOR = Limit("second-factor", 5, 300)
 INVITATION = Limit("invitation", 10, 900)
 
 

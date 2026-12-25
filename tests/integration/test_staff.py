@@ -6,6 +6,7 @@ import pytest
 from tests.support.clock import Clock
 from tests.support.people import PASSWORD, Organiser
 from ticketing.container import Container
+from ticketing.security import totp
 
 
 async def _join(worker: Container, api: httpx.AsyncClient, email: str) -> UUID:
@@ -31,6 +32,49 @@ async def _sign_in(api: httpx.AsyncClient, email: str, **more: str) -> httpx.Res
 
 def _bearer(tokens: httpx.Response) -> dict[str, str]:
     return {"authorization": f"Bearer {tokens.json()['access_token']}"}
+
+
+async def test_an_invited_owner_signs_in_and_sets_up_a_second_factor(
+    worker: Container, api: httpx.AsyncClient, clock: Clock
+) -> None:
+    email = f"{uuid4().hex}@example.com"
+    organiser_id = await _join(worker, api, email)
+    signed_in = await _sign_in(api, email.upper())
+    me = await api.get("/v1/staff/me", headers=_bearer(signed_in))
+    assert me.json()["organiser_id"] == str(organiser_id)
+    assert me.json()["role"] == "owner"
+    assert me.json()["second_factor_fresh"] is False
+
+    link = await api.post(
+        "/v1/staff/second-factor", json={"password": PASSWORD}, headers=_bearer(signed_in)
+    )
+    secret = _secret_from(link.json()["otpauth_url"])
+    step = int(clock().timestamp()) // totp.STEP_S
+    codes = await api.post(
+        "/v1/staff/second-factor/confirm",
+        json={"code": totp.code_at(secret, step)},
+        headers=_bearer(signed_in),
+    )
+    assert len(codes.json()["recovery_codes"]) == 10
+
+    without = await _sign_in(api, email)
+    assert (without.status_code, without.json()["code"]) == (401, "code_needed")
+    repeated = await _sign_in(api, email, code=totp.code_at(secret, step))
+    assert repeated.status_code == 401, "a code that was used once worked again"
+    clock.forward(seconds=totp.STEP_S)
+    with_code = await _sign_in(api, email, code=totp.code_at(secret, step + 1))
+    assert with_code.json()["second_factor_fresh"] is True
+    recovery = codes.json()["recovery_codes"][0]
+    assert (await _sign_in(api, email, code=recovery)).status_code == 200
+    assert (await _sign_in(api, email, code=recovery)).status_code == 401
+
+
+def _secret_from(link: str) -> bytes:
+    import base64
+    from urllib.parse import parse_qs, urlsplit
+
+    key = parse_qs(urlsplit(link).query)["secret"][0]
+    return base64.b32decode(key + "=" * (-len(key) % 8))
 
 
 async def test_signing_out_ends_the_session(worker: Container, api: httpx.AsyncClient) -> None:

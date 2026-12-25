@@ -11,6 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ticketing.core.access import Principal, Role
 from ticketing.core.errors import (
     AuthenticationError,
+    ConflictError,
+    InvalidRequestError,
+    PermissionDeniedError,
 )
 from ticketing.db import people
 from ticketing.db.models import RefreshToken, Staff, StaffSession
@@ -30,6 +33,7 @@ log = logging.getLogger(__name__)
 
 SESSION_LIFETIME = timedelta(days=14)
 FRESH_FOR = timedelta(minutes=10)
+ISSUER = "Ticketing"
 _WRONG = "wrong email, password or code"
 
 
@@ -145,6 +149,64 @@ class SessionService:
                 session, principal.session_id, because="signed_out", now=self._clock()
             )
 
+    async def give_code(self, principal: Principal, code: str) -> SignedIn:
+        """Prove the second factor again, for something that moves money."""
+        now = self._clock()
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            staff = await self._member(session, principal)
+            if staff.totp_confirmed_at is None:
+                raise ConflictError("set up a second factor first")
+            await self._spend_code(session, staff, code, now)
+            row = await session.get(StaffSession, principal.session_id, with_for_update=True)
+            if row is None or row.ended_at is not None:
+                raise AuthenticationError("this session is over; sign in again")
+            row.second_factor_at = now
+            return await self._tokens_for(session, staff, row, now)
+
+    async def begin_second_factor(self, principal: Principal, password: str) -> str:
+        """The link behind the QR. It counts for nothing until a code from it has come back."""
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            stored = (await self._member(session, principal, lock=False)).password_hash
+        if not await self._passwords.matches(password, stored):
+            raise PermissionDeniedError("wrong password")
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            staff = await self._member(session, principal)
+            if staff.totp_confirmed_at is not None:
+                raise ConflictError("there is a second factor already")
+            secret = totp.new_secret()
+            staff.totp_secret = self._box.seal(secret, belongs_to=f"totp/{staff.id}")
+            return totp.setup_link(secret, account=staff.email, issuer=ISSUER)
+
+    async def confirm_second_factor(self, principal: Principal, code: str) -> list[str]:
+        """Turn it on, and return the recovery codes. They are shown this once."""
+        now = self._clock()
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            staff = await self._member(session, principal)
+            if staff.totp_secret is None or staff.totp_confirmed_at is not None:
+                raise ConflictError("there is no second factor waiting to be confirmed")
+            step = totp.step_of(code, self._secret_of(staff), now=now, after_step=None)
+            if step is None:
+                raise InvalidRequestError("this code is wrong; check the phone's clock")
+            staff.totp_confirmed_at, staff.totp_last_step = now, step
+            row = await session.get(StaffSession, principal.session_id)
+            if row is not None:
+                row.second_factor_at = now
+            codes = totp.new_recovery_codes()
+            hashes = [totp.hash_recovery_code(code) for code in codes]
+            await people.replace_recovery_codes(session, staff, hashes)
+            # Whoever else is signed in as this person got in without a second factor.
+            await people.end_sessions(
+                session, staff.id, because="access_changed", now=now, but=principal.session_id
+            )
+            await people.record(
+                session,
+                "second_factor_on",
+                organiser_id=staff.organiser_id,
+                staff_id=staff.id,
+                object_id=staff.id,
+            )
+            return codes
+
     async def _spend_code(
         self, session: AsyncSession, staff: Staff, code: str, now: datetime
     ) -> None:
@@ -170,6 +232,14 @@ class SessionService:
         if staff.totp_secret is None:
             raise RuntimeError("a confirmed second factor has no secret")
         return self._box.open(staff.totp_secret, belongs_to=f"totp/{staff.id}")
+
+    async def _member(
+        self, session: AsyncSession, principal: Principal, *, lock: bool = True
+    ) -> Staff:
+        staff = await people.staff_member(session, principal.staff_id, lock=lock)
+        if staff is None or staff.disabled_at is not None:
+            raise AuthenticationError("this session is over; sign in again")
+        return staff
 
     async def _tokens_for(
         self, session: AsyncSession, staff: Staff, row: StaffSession, now: datetime

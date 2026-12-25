@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ticketing.db.models import (
@@ -31,6 +31,17 @@ async def staff_member(
     session: AsyncSession, staff_id: UUID, *, lock: bool = False
 ) -> Staff | None:
     return await session.get(Staff, staff_id, with_for_update=lock)
+
+
+async def end_sessions(
+    session: AsyncSession, staff_id: UUID, *, because: str, now: datetime, but: UUID | None = None
+) -> None:
+    query = update(StaffSession).where(
+        StaffSession.staff_id == staff_id, StaffSession.ended_at.is_(None)
+    )
+    if but is not None:
+        query = query.where(StaffSession.id != but)
+    await session.execute(query.values(ended_at=now, ended_because=because))
 
 
 async def end_session(
@@ -76,6 +87,17 @@ async def spend_recovery_code(
         .returning(RecoveryCode.staff_id)
     )
     return spent is not None
+
+
+async def replace_recovery_codes(session: AsyncSession, staff: Staff, hashes: list[bytes]) -> None:
+    await session.execute(delete(RecoveryCode).where(RecoveryCode.staff_id == staff.id))
+    await session.execute(
+        insert(RecoveryCode),
+        [
+            {"staff_id": staff.id, "organiser_id": staff.organiser_id, "code_hash": code_hash}
+            for code_hash in hashes
+        ],
+    )
 
 
 async def record(

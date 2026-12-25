@@ -35,6 +35,14 @@ class AcceptInvitation(Body):
     password: Password
 
 
+class CodeOnly(Body):
+    code: Code
+
+
+class PasswordOnly(Body):
+    password: Password
+
+
 class Tokens(Answer):
     access_token: str
     refresh_token: str
@@ -50,6 +58,14 @@ class Me(Answer):
     role: Role
     permissions: list[Permission]
     second_factor_fresh: bool
+
+
+class SetupLink(Answer):
+    otpauth_url: str
+
+
+class RecoveryCodes(Answer):
+    recovery_codes: list[str]
 
 
 def _tokens(done: SignedIn, now: datetime) -> Tokens:
@@ -97,3 +113,27 @@ async def me(principal: SignedInStaff, container: Wired) -> Me:
         permissions=sorted(ROLE_PERMISSIONS[principal.role]),
         second_factor_fresh=principal.second_factor_fresh(container.clock()),
     )
+
+
+@router.post("/second-factor")
+async def begin_second_factor(
+    body: PasswordOnly, principal: SignedInStaff, container: Wired
+) -> SetupLink:
+    await container.limiter.take(limits.SECOND_FACTOR, str(principal.staff_id))
+    link = await container.sessions.begin_second_factor(principal, body.password.get_secret_value())
+    return SetupLink(otpauth_url=link)
+
+
+@router.post("/second-factor/confirm")
+async def confirm_second_factor(
+    body: CodeOnly, principal: SignedInStaff, container: Wired
+) -> RecoveryCodes:
+    await container.limiter.take(limits.SECOND_FACTOR, str(principal.staff_id))
+    codes = await container.sessions.confirm_second_factor(principal, body.code)
+    return RecoveryCodes(recovery_codes=codes)
+
+
+@router.post("/second-factor/code")
+async def give_code(body: CodeOnly, principal: SignedInStaff, container: Wired) -> Tokens:
+    await container.limiter.take(limits.SECOND_FACTOR, str(principal.staff_id))
+    return _tokens(await container.sessions.give_code(principal, body.code), container.clock())
