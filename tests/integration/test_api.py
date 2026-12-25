@@ -6,14 +6,19 @@ from uuid import uuid4
 import asyncpg
 import httpx
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from tests.support.people import Organiser
 from tests.support.settings import DATABASE
+from tests.support.shows import order, put_on
 from ticketing.api.app import create_app
 from ticketing.container import Container
 from ticketing.core.errors import UnavailableError
 from ticketing.db.session import Database
+
+BIG = 600 * 1024
 
 
 async def test_every_answer_says_how_a_browser_should_treat_it(api: httpx.AsyncClient) -> None:
@@ -23,6 +28,12 @@ async def test_every_answer_says_how_a_browser_should_treat_it(api: httpx.AsyncC
     assert "default-src 'none'" in answer.headers["content-security-policy"]
     odd = await api.get("/v1/events", headers={"x-request-id": 'a"\n{'.replace("\n", "")})
     assert odd.headers["x-request-id"] != 'a"{', "a made-up id would end up in the logs"
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+async def test_a_body_that_is_too_large_is_not_read(api: httpx.AsyncClient, method: str) -> None:
+    answer = await api.request(method, f"/v1/events/{uuid4()}/orders", content=b" " * BIG)
+    assert (answer.status_code, answer.json()["code"]) == (413, "too_large")
 
 
 async def test_a_wrong_request_is_told_what_is_wrong_and_not_what_it_sent(
@@ -112,3 +123,36 @@ async def test_connections_that_the_database_closed_are_replaced(
         assert first.json()["code"] == "try_again"
         assert first.headers["retry-after"] == "3"
     assert (await api.get("/health/ready")).status_code == 200
+
+
+async def test_without_redis_people_still_browse_and_nobody_gets_past_a_limit(
+    organiser: Organiser, api: httpx.AsyncClient, web: Container, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show = await put_on(organiser)
+
+    async def gone(*_: object, **__: object) -> None:
+        raise RedisConnectionError("gone")
+
+    monkeypatch.setattr(web.redis.connection_pool, "get_connection", gone)
+    assert (await api.get("/health/ready")).json() == {"status": "ok", "redis": "down"}
+    for path in ("", "/map", "/availability"):
+        assert (await api.get(f"/v1/events/{show.id}{path}")).status_code == 200
+    refused = await order(api, show, places=[1])
+    assert (refused.status_code, refused.json()["code"]) == (503, "try_again")
+    sign_in = await api.post("/v1/staff/sign-in", json={"email": "a@example.com", "password": "x"})
+    assert sign_in.status_code == 503, "guessing passwords has no limit without Redis"
+
+
+async def test_a_slot_that_cannot_be_given_back_does_not_spoil_the_order(
+    organiser: Organiser, api: httpx.AsyncClient, web: Container, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show = await put_on(organiser, waiting_room=True)
+    visitor = (await api.post(f"/v1/events/{show.id}/queue")).json()["visitor"]
+    turn = (await api.get(f"/v1/events/{show.id}/queue/{visitor}")).json()
+
+    async def gone(_: object) -> None:
+        raise UnavailableError("Redis went away just now")
+
+    monkeypatch.setattr(web.waiting, "leave", gone)
+    made = await order(api, show, places=[1], visitor_pass=turn["visitor_pass"])
+    assert made.status_code == 201

@@ -4,11 +4,13 @@ from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
+import asyncpg
 import httpx
+import pytest
 
 from tests.support.clock import Clock
 from tests.support.people import Organiser
-from tests.support.shows import Show, put_on
+from tests.support.shows import Show, order, put_on
 from ticketing.container import Container
 
 
@@ -81,6 +83,75 @@ async def test_the_absent_hold_up_nobody_and_keep_their_place(
     back = await _ask(api, show, visitors[4])
     assert (back["turn"], back["ahead"]) == ("waiting", 0)
     assert (await _ask(api, show, visitors[7]))["ahead"] == 1
+
+
+async def test_a_pass_is_needed_and_buys_once(
+    organiser: Organiser, api: httpx.AsyncClient, web: Container, clock: Clock
+) -> None:
+    show = await _show(organiser, clock)
+    clock.forward(minutes=30)
+    without = await order(api, show, places=[1])
+    assert (without.status_code, without.json()["code"]) == (403, "pass_needed")
+    visitor = (await _join(web, show, 1))[0]
+    visitor_pass = (await _ask(api, show, visitor))["visitor_pass"]
+    first = await order(api, show, places=[1], visitor_pass=visitor_pass)
+    assert first.status_code == 201, first.text
+    again = await order(api, show, places=[2], visitor_pass=visitor_pass)
+    assert (again.status_code, again.json()["code"]) == (409, "conflict")
+    await api.delete(
+        f"/v1/orders/{first.json()['id']}", headers={"x-order-token": first.json()["token"]}
+    )
+    assert (await order(api, show, places=[2], visitor_pass=visitor_pass)).status_code == 201
+
+
+async def test_a_pass_runs_out_and_is_for_one_event(
+    organiser: Organiser, api: httpx.AsyncClient, web: Container, clock: Clock
+) -> None:
+    show, other = await _show(organiser, clock), await _show(organiser, clock)
+    clock.forward(minutes=30)
+    visitor_pass = (await _ask(api, show, (await _join(web, show, 1))[0]))["visitor_pass"]
+    elsewhere = await order(api, other, places=[1], visitor_pass=visitor_pass)
+    assert elsewhere.json()["code"] == "pass_needed"
+    forged = await order(api, show, places=[1], visitor_pass=visitor_pass[:-4] + "AAAA")
+    assert forged.json()["code"] == "pass_needed"
+    clock.forward(minutes=10)
+    late = await order(api, show, places=[1], visitor_pass=visitor_pass)
+    assert late.json()["code"] == "pass_needed"
+
+
+async def test_a_slot_is_given_on_as_soon_as_the_order_is_made(
+    organiser: Organiser, api: httpx.AsyncClient, web: Container, clock: Clock
+) -> None:
+    show = await _show(organiser, clock)
+    clock.forward(minutes=30)
+    visitors = await _join(web, show, 4)
+    places = [await _ask(api, show, visitor) for visitor in visitors]
+    assert places[3]["turn"] == "waiting"
+    await order(api, show, places=[1], visitor_pass=places[0]["visitor_pass"])
+    assert (await _ask(api, show, visitors[3]))["turn"] == "inside"
+
+
+async def test_whoever_waits_is_told_how_many_places_are_left(
+    organiser: Organiser,
+    api: httpx.AsyncClient,
+    web: Container,
+    clock: Clock,
+    superuser: asyncpg.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """So that nobody stands in line for half an hour for something that is sold out."""
+    # It may be a second old, and this test does not wait a second.
+    monkeypatch.setattr(web.catalogue._availability, "_seconds", -1)
+    show = await _show(organiser, clock)
+    clock.forward(minutes=30)
+    visitors = await _join(web, show, 5)
+    first, *_ = [await _ask(api, show, visitor) for visitor in visitors[:3]]
+    assert (first["turn"], first["places_left"]) == ("inside", None)
+    await order(api, show, places=[1, 2], visitor_pass=first["visitor_pass"])
+    place = await _ask(api, show, visitors[4])
+    free = "SELECT count(*) FROM event_places WHERE event_id = $1 AND status = 'free'"
+    left = await superuser.fetchval(free, show.id)
+    assert (place["turn"], place["places_left"]) == ("waiting", left)
 
 
 async def test_a_stranger_has_no_place_in_the_line(
