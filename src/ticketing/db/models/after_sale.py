@@ -2,9 +2,12 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     ForeignKey,
     ForeignKeyConstraint,
+    Identity,
     Index,
+    PrimaryKeyConstraint,
     UniqueConstraint,
     func,
     text,
@@ -97,3 +100,29 @@ class Scan(Base):
     scanned_at: Mapped[datetime]
     recorded_at: Mapped[datetime] = mapped_column(server_default=func.now())
     offline: Mapped[bool] = mapped_column(server_default=text("false"))
+
+
+class OutboxMessage(Base):
+    __tablename__ = "outbox"
+    __table_args__ = (
+        PrimaryKeyConstraint("at", "id"),
+        Index("outbox_waiting", "at", "id", postgresql_where=text("published_at IS NULL")),
+        {"postgresql_partition_by": "RANGE (at)"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True))
+    at: Mapped[datetime] = mapped_column(server_default=func.now())
+    topic: Mapped[str]
+    organiser_id: Mapped[UUID | None]
+    object_id: Mapped[UUID | None]
+    trace_parent: Mapped[str | None]
+    claimed_until: Mapped[datetime | None]
+    published_at: Mapped[datetime | None]
+
+
+class BaseBackup(Base):
+    __tablename__ = "base_backups"
+
+    finished_at: Mapped[datetime] = mapped_column(primary_key=True, server_default=func.now())
+    label: Mapped[str]
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
