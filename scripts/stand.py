@@ -72,6 +72,12 @@ def receipts_waiting() -> int:
     return int(count)
 
 
+def deadlocks() -> int:
+    """Since the database was made. Each cost somebody a second, and one of two their work."""
+    [[count]] = query("SELECT deadlocks FROM pg_stat_database WHERE datname = 'ticketing'")
+    return int(count)
+
+
 async def eventually[Found](
     what: str, look: Callable[[], Awaitable[Found | None]], *, within_s: float = 20
 ) -> Found:

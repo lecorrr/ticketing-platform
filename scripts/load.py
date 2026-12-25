@@ -6,6 +6,8 @@ import asyncio
 import json
 import sys
 import time
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 from uuid import uuid4
@@ -15,6 +17,7 @@ import httpx
 from scripts.stand import (
     StandError,
     compose,
+    deadlocks,
     demo_only,
     new_organiser,
     query,
@@ -22,6 +25,71 @@ from scripts.stand import (
     ticketing,
 )
 from simulators.organiser import RefusedError
+
+
+@dataclass(frozen=True)
+class Crowd:
+    buyers: int
+    within_s: int = 30
+    seats: int = 3000
+    # Only so many choose places at a time, and the others wait in line. 0 is without a line.
+    waiting_room: int = 0
+
+
+@dataclass(frozen=True)
+class Spread:
+    """In milliseconds: the middle one, 19 of 20, 99 of 100, the last, and of how many."""
+
+    median: float
+    p95: float
+    p99: float
+    longest: float
+    count: int
+
+    @classmethod
+    def of(cls, values: Sequence[float]) -> "Spread | None":
+        if not values:
+            return None
+        ordered = sorted(values)
+        median, p95, p99, longest = (
+            ordered[round((len(ordered) - 1) * part)] for part in (0.5, 0.95, 0.99, 1)
+        )
+        return cls(median, p95, p99, longest, len(ordered))
+
+    def __str__(self) -> str:
+        return (
+            f"{self.median:7.0f} {self.p95:7.0f} {self.p99:7.0f} {self.longest:7.0f}"
+            f"   ({self.count})"
+        )
+
+
+@dataclass(frozen=True)
+class Seen:
+    """What a crowd noticed, and what it left behind."""
+
+    crowd: Crowd
+    event: str
+    metrics: dict[str, Any]
+    # From the payment until the mail server had the tickets.
+    mailed: Spread | None
+    drained_after_s: float
+    left: dict[str, int]
+    deadlocks: int
+
+    def count(self, name: str) -> int:
+        return int(self.metrics[name]["values"]["count"]) if name in self.metrics else 0
+
+    def spread(self, name: str) -> Spread | None:
+        if not self.count(name):
+            return None
+        values = self.metrics[name]["values"]
+        return Spread(
+            values["med"], values["p(95)"], values["p(99)"], values["max"], self.count(name)
+        )
+
+    @property
+    def is_broken(self) -> bool:
+        return bool(self.count("server_errors") or self.left or self.deadlocks)
 
 
 def hall(seats: int) -> list[dict[str, Any]]:
@@ -51,14 +119,24 @@ async def put_on(seats: int, *, shoppers: int) -> str:
         )
 
 
-def rush(event: str, *, buyers: int, within_s: int, waiting_room: bool) -> dict[str, Any]:
+async def let_in(crowd: Crowd) -> Seen:
+    """Puts an event on, sells it to a crowd, and waits until everything it set off is done."""
+    event = await put_on(crowd.seats, shoppers=crowd.waiting_room)
+    before = deadlocks()
+    metrics = await asyncio.to_thread(rush, event, crowd)
+    took_s, left = await asyncio.to_thread(drained, within_s=180)
+    mailed = until_mailed(event)
+    return Seen(crowd, event, metrics, mailed, took_s, left, deadlocks() - before)
+
+
+def rush(event: str, crowd: Crowd) -> dict[str, Any]:
     settings = {
         "SHOP": "http://web:8080",
         "SIMULATORS": "http://simulators:8090",
         "EVENT": event,
-        "BUYERS": str(buyers),
-        "WITHIN_S": str(within_s),
-        "WAITING_ROOM": "1" if waiting_room else "0",
+        "BUYERS": str(crowd.buyers),
+        "WITHIN_S": str(crowd.within_s),
+        "WAITING_ROOM": "1" if crowd.waiting_room else "0",
     }
     printed = compose(
         *("run", "--rm", "--no-TTY", "load", "run", "--quiet", "--no-usage-report"),
@@ -90,59 +168,44 @@ def drained(*, within_s: int) -> tuple[float, dict[str, int]]:
     return time.monotonic() - started, left
 
 
-def until_mailed(event: str) -> str:
-    """From the payment until the mail server had the tickets, the way we promise it to buyers."""
-    [found] = query(f"""
-        SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY took_ms),
-               percentile_disc(0.95) WITHIN GROUP (ORDER BY took_ms),
-               percentile_disc(0.99) WITHIN GROUP (ORDER BY took_ms),
-               max(took_ms), count(*)
-        FROM (
-            SELECT extract(epoch FROM letters.sent_at - letters.asked_at) * 1000 AS took_ms
-            FROM letters JOIN orders ON orders.id = letters.about_id
-            WHERE letters.kind = 'tickets' AND letters.status = 'sent'
-              AND orders.event_id = '{event}'
-        ) AS mailed
+def until_mailed(event: str) -> Spread | None:
+    """The way we promise it to buyers: from each payment on."""
+    rows = query(f"""
+        SELECT extract(epoch FROM letters.sent_at - letters.asked_at) * 1000
+        FROM letters JOIN orders ON orders.id = letters.about_id
+        WHERE letters.kind = 'tickets' AND letters.status = 'sent' AND orders.event_id = '{event}'
     """)  # noqa: S608 - our own id
-    if found[-1] == "0":
-        return "      -"
-    return " ".join(f"{float(value):7.0f}" for value in found[:-1]) + f"   ({found[-1]})"
+    return Spread.of([float(took_ms) for [took_ms] in rows])
 
 
-def report(event: str, seen: dict[str, Any]) -> None:
-    def trend(name: str) -> str:
-        if name not in seen:
-            return "      -"
-        values = seen[name]["values"]
-        return (
-            f"{values['med']:7.0f} {values['p(95)']:7.0f} {values['p(99)']:7.0f}"
-            f" {values['max']:7.0f}   ({values['count']:.0f})"
-        )
-
-    def count(name: str) -> int:
-        return int(seen.get(name, {"values": {"count": 0}})["values"]["count"])
+def report(seen: Seen) -> None:
+    def row(what: str, spread: Spread | None) -> None:
+        print(f"{what:31}{spread or '      -'}")
 
     print(f"\n{'':34}median    19/20  99/100     max   milliseconds")
-    if "in_line" in seen:
-        print(f"in the waiting room            {trend('in_line')}")
-    print(f"places held                    {trend('to_hold')}")
-    print(f"from the bank to a paid order  {trend('to_tickets')}")
-    print(f"from there to the mail server  {until_mailed(event)}")
-    print(f"every request                  {trend('http_req_duration')}")
-    rate = seen["http_reqs"]["values"]["rate"]
-    print(f"\nrequests a second, on average   {rate:.0f}")
-    print(f"errors of the server            {count('server_errors')}")
-    print(f"no answer, and sent again       {count('no_answers')}")
-    print(f"told to come back in seconds    {count('told_to_come_back')}")
-    print(f"told so until they gave up      {count('sent_away')}")
+    if seen.crowd.waiting_room:
+        row("in the waiting room", seen.spread("in_line"))
+    row("places held", seen.spread("to_hold"))
+    row("from the bank to a paid order", seen.spread("to_tickets"))
+    row("from there to the mail server", seen.mailed)
+    row("every request", seen.spread("http_req_duration"))
+    print(f"\nrequests a second, on average   {seen.metrics['http_reqs']['values']['rate']:.0f}")
+    print(f"errors of the server            {seen.count('server_errors')}")
+    print(f"no answer, and sent again       {seen.count('no_answers')}")
+    print(f"deadlocks in the database       {seen.deadlocks}")
+    print(f"told to come back in seconds    {seen.count('told_to_come_back')}")
+    print(f"told so until they gave up      {seen.count('sent_away')}")
     for name in ("bought", "seat_gone", "sold_out", "declined", "gave_up", "refused", "broken"):
-        print(f"buyers: {name:23} {count(f'buyers_{name}')}")
-    print(f"buyers that never got to start  {count('dropped_iterations')}")
+        print(f"buyers: {name:23} {seen.count(f'buyers_{name}')}")
+    print(f"buyers that never got to start  {seen.count('dropped_iterations')}")
     rows = query(f"""
-        SELECT status, count(*) FROM event_places WHERE event_id = '{event}'
+        SELECT status, count(*) FROM event_places WHERE event_id = '{seen.event}'
         GROUP BY status ORDER BY status
     """)  # noqa: S608 - our own id
     print("places in the database         ", ", ".join(f"{count} {name}" for name, count in rows))
+    without = f"WITHOUT {seen.left}" if seen.left else ""
+    print(f"letters and the rest sent after {seen.drained_after_s:.0f} s", without)
+    print(f"receipts for the tax service    {receipts_waiting()} still to go")
 
 
 async def main() -> int:
@@ -158,23 +221,17 @@ async def main() -> int:
         help="let only so many choose places at a time; the others wait in line",
     )
     options = parser.parse_args()
-    event = await put_on(options.seats, shoppers=options.waiting_room)
-    print(
-        f"{options.buyers} buyers within {options.within} s, {options.seats} seats. Event {event}"
-    )
-    seen = await asyncio.to_thread(
-        rush,
-        event,
+    crowd = Crowd(
         buyers=options.buyers,
         within_s=options.within,
-        waiting_room=options.waiting_room > 0,
+        seats=options.seats,
+        waiting_room=options.waiting_room,
     )
-    took_s, left = await asyncio.to_thread(drained, within_s=180)
-    report(event, seen)
-    print(f"letters and the rest sent after {took_s:.0f} s", f"WITHOUT {left}" if left else "")
-    print(f"receipts for the tax service    {receipts_waiting()} still to go")
+    print(f"{crowd.buyers} buyers within {crowd.within_s} s, {crowd.seats} seats", flush=True)
+    seen = await let_in(crowd)
+    report(seen)
     print(ticketing("verify").strip())
-    return 1 if left or seen["server_errors"]["values"]["count"] else 0
+    return 1 if seen.is_broken else 0
 
 
 if __name__ == "__main__":
