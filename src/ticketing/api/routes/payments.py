@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Request, Response, status
 
 from ticketing.api.deps import OrderOwner, Wired
 from ticketing.api.gate import Gated
@@ -52,6 +52,17 @@ async def returned(order_id: Owned, container: Wired) -> None:
     await container.limiter.take(limits.RETURNED, str(order_id))
     organiser_id = await container.owners.of_order(order_id)
     await container.payments.ask_soon(organiser_id, order_id)
+
+
+@router.get("/orders/{order_id}/tickets.pdf", response_class=Response)
+async def tickets(order_id: Owned, container: Wired) -> Response:
+    await container.limiter.take(limits.DOWNLOAD_TICKETS, str(order_id))
+    organiser_id = await container.owners.of_order(order_id)
+    return Response(
+        await container.papers.of_order(organiser_id, order_id),
+        media_type="application/pdf",
+        headers={"content-disposition": 'attachment; filename="tickets.pdf"'},
+    )
 
 
 @callbacks.post("/{provider}")

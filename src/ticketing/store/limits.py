@@ -37,6 +37,7 @@ JOIN_QUEUE = Limit("queue:join", 30, 60)
 MAKE_ORDER = Limit("order:make", 20, 60)
 START_PAYMENT = Limit("payment:start", 10, 60)
 RETURNED = Limit("payment:returned", 6, 60)
+DOWNLOAD_TICKETS = Limit("tickets:download", 20, 60)
 
 
 class Limiter:

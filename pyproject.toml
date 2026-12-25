@@ -100,7 +100,7 @@ plugins = ["pydantic.mypy"]
 files = ["src", "simulators", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg.*", "opentelemetry.instrumentation.celery.*"]
+module = ["asyncpg.*", "fpdf.*", "opentelemetry.instrumentation.celery.*", "pypdfium2.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -151,7 +151,7 @@ layers = [
     "ticketing.api",
     "ticketing.container",
     "ticketing.services",
-    "ticketing.db | ticketing.store | ticketing.providers | ticketing.security",
+    "ticketing.db | ticketing.store | ticketing.providers | ticketing.security | ticketing.documents",
     "ticketing.telemetry : ticketing.config",
     "ticketing.core",
 ]
@@ -164,6 +164,7 @@ modules = [
     "ticketing.store",
     "ticketing.providers",
     "ticketing.security",
+    "ticketing.documents",
 ]
 
 [[tool.importlinter.contracts]]

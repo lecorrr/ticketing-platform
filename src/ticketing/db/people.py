@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ticketing.db.models import (
     AuditEntry,
+    Organiser,
     RecoveryCode,
     RefreshToken,
     Staff,
@@ -26,6 +27,10 @@ async def organiser_of_staff(session: AsyncSession, email: str) -> UUID | None:
 
 async def all_organisers(session: AsyncSession) -> list[UUID]:
     return list(await session.scalars(text("SELECT * FROM lookup.organisers()")))
+
+
+async def organiser(session: AsyncSession, organiser_id: UUID) -> Organiser | None:
+    return await session.get(Organiser, organiser_id)
 
 
 async def staff_by_email(session: AsyncSession, email: str) -> Staff | None:

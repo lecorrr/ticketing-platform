@@ -20,13 +20,16 @@ from ticketing.providers.monobank import Monobank
 from ticketing.security.keys import KeyRing
 from ticketing.security.passwords import Passwords
 from ticketing.security.seal import SecretBox
+from ticketing.security.tickets import TicketSigner
 from ticketing.security.tokens import AccessTokens, InvitationTokens, ObjectTokens, Passes
 from ticketing.services.accounts import AccountService
 from ticketing.services.catalogue import Catalogue
+from ticketing.services.door import DoorService
 from ticketing.services.events import EventService
 from ticketing.services.links import Links
 from ticketing.services.orders import OrderService
 from ticketing.services.owners import Owners
+from ticketing.services.papers import Papers
 from ticketing.services.payments import PaymentService
 from ticketing.services.reconcile import Reconciliation
 from ticketing.services.refunds import RefundService
@@ -154,6 +157,10 @@ class Container:
         return Passes(self._keys)
 
     @cached_property
+    def signer(self) -> TicketSigner:
+        return TicketSigner(self.settings.ticket_key.get_secret_value())
+
+    @cached_property
     def sessions(self) -> SessionService:
         return SessionService(
             database=self.database,
@@ -251,6 +258,14 @@ class Container:
             settlement=self.settlement,
             metrics=self.metrics,
         )
+
+    @cached_property
+    def papers(self) -> Papers:
+        return Papers(database=self.database, signer=self.signer, clock=self.clock)
+
+    @cached_property
+    def door(self) -> DoorService:
+        return DoorService(database=self.database, signer=self.signer, clock=self.clock)
 
     @cached_property
     def reports(self) -> ReportService:
