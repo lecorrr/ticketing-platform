@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, insert, select, text, tuple_, update
+from sqlalchemy import delete, func, insert, or_, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ticketing.db.models import (
@@ -159,3 +159,13 @@ async def audit_page(
     if before is not None:
         query = query.where(tuple_(AuditEntry.at, AuditEntry.id) < before)
     return list(await session.scalars(query))
+
+
+async def forget_old_sessions(session: AsyncSession, *, before: datetime) -> int:
+    """Sessions that ended or ran out long ago. Their refresh tokens go with them."""
+    result = await session.execute(
+        delete(StaffSession)
+        .where(or_(StaffSession.ended_at < before, StaffSession.expires_at < before))
+        .returning(func.now())
+    )
+    return len(result.all())

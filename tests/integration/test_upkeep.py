@@ -3,10 +3,13 @@ undone is counted."""
 
 from collections.abc import AsyncIterator
 from datetime import timedelta
+from uuid import uuid4
 
+import asyncpg
 import pytest
 
 from tests.support.clock import Clock
+from tests.support.people import Organiser
 from ticketing.container import Container
 from ticketing.db.outbox import Topic, announce
 
@@ -36,3 +39,37 @@ async def test_partitions_are_made_ahead_and_dropped_when_nothing_waits_in_them(
     assert changes[far] == "created"
     assert changes[tomorrow] == "dropped"
     assert changes[today] == "kept, not handed over"
+
+
+async def test_what_there_is_no_reason_to_keep_is_forgotten(
+    organiser: Organiser, worker: Container, superuser: asyncpg.Connection, clock: Clock
+) -> None:
+    async def callback(*, handled: bool) -> int:
+        kept: int = await superuser.fetchval(
+            """
+            WITH long_ago AS (SELECT now() - interval '61 days' AS at)
+            INSERT INTO provider_events (provider, body, body_hash, received_at, handled_at)
+            SELECT 'liqpay', '{}', $1, at, CASE WHEN $2 THEN at END FROM long_ago RETURNING id
+            """,
+            uuid4().bytes,
+            handled,
+        )
+        return kept
+
+    old, open_still = await callback(handled=True), await callback(handled=False)
+    ended = organiser.owner.principal.session_id
+    await superuser.execute(
+        "UPDATE sessions SET ended_at = now() - interval '91 days', ended_because = 'signed_out'"
+        " WHERE id = $1",
+        ended,
+    )
+    alive = (await organiser.member(organiser.owner.principal.role)).principal.session_id
+    callbacks, sessions = await worker.upkeep.forget()
+    assert (callbacks, sessions) >= (1, 1)
+    left = await superuser.fetch(
+        "SELECT id FROM provider_events WHERE id = ANY($1)", [old, open_still]
+    )
+    assert [row["id"] for row in left] == [open_still], "nobody has looked at that one yet"
+    left = await superuser.fetch("SELECT id FROM sessions WHERE id = ANY($1)", [ended, alive])
+    assert [row["id"] for row in left] == [alive]
+    await superuser.execute("DELETE FROM provider_events WHERE id = $1", open_still)

@@ -6,7 +6,7 @@ from datetime import datetime
 from hashlib import sha256
 from uuid import UUID
 
-from sqlalchemy import CursorResult, exists, func, insert, select, text, update
+from sqlalchemy import CursorResult, delete, exists, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -221,6 +221,16 @@ async def callback_handled(session: AsyncSession, callback_id: int) -> None:
         .values(handled_at=func.now())
         .execution_options(synchronize_session=False)
     )
+
+
+async def forget_old_callbacks(session: AsyncSession, *, before: datetime) -> int:
+    gone = await session.execute(
+        delete(ProviderEvent)
+        .where(ProviderEvent.handled_at < before)
+        .returning(ProviderEvent.id)
+        .execution_options(synchronize_session=False)
+    )
+    return len(gone.all())
 
 
 async def succeeded_between(

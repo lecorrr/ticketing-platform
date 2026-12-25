@@ -2,13 +2,16 @@
 
 import logging
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from ticketing.db import upkeep
+from ticketing.db import payments, people, upkeep
 from ticketing.db.session import Database
 
 log = logging.getLogger(__name__)
 
+# Long enough to look into a complaint; callbacks hold a masked card number.
+CALLBACKS_KEPT = timedelta(days=60)
+SESSIONS_KEPT = timedelta(days=90)
 OUTBOX_DAYS_AHEAD, OUTBOX_DAYS_KEPT = 14, 7
 AUDIT_MONTHS_AHEAD, AUDIT_MONTHS_KEPT = 2, 24
 
@@ -37,3 +40,15 @@ class Upkeep:
         for change, partition in changes:
             log.info("partition", extra={"change": change, "partition": partition})
         return changes
+
+    async def forget(self) -> tuple[int, int]:
+        """Delete what there is no reason to keep any more: old callbacks and old sessions."""
+        now = self._clock()
+        async with self._database.as_nobody() as session:
+            callbacks = await payments.forget_old_callbacks(session, before=now - CALLBACKS_KEPT)
+            organisers = await people.all_organisers(session)
+        sessions = 0
+        for organiser_id in organisers:
+            async with self._database.as_organiser(organiser_id) as session:
+                sessions += await people.forget_old_sessions(session, before=now - SESSIONS_KEPT)
+        return callbacks, sessions
