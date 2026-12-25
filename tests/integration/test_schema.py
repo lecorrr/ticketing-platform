@@ -17,11 +17,18 @@ from ticketing.db.migrations import config_for, upgrade
 from ticketing.db.models import Base
 
 NEVER = [
+    ("ticketing_api", "SELECT", "provider_events"),
+    ("ticketing_api", "INSERT", "ledger_entries"),
+    ("ticketing_api", "INSERT", "ledger_transactions"),
     *(
         (role, right, table)
         for role in ("ticketing_api", "ticketing_worker")
         for right in ("UPDATE", "DELETE", "TRUNCATE")
-        for table in ("audit_log",)
+        for table in (
+            "ledger_entries",
+            "ledger_transactions",
+            "audit_log",
+        )
     ),
 ]
 
