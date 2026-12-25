@@ -12,6 +12,7 @@ from ticketing.core.plan import (
     PlaceKind,
     Row,
     Section,
+    choose_together,
     number_places,
     parse_seats,
     sections_from,
@@ -156,6 +157,47 @@ def test_seats_are_written_as_ranges_or_one_by_one() -> None:
 def test_seats_written_any_other_way_are_refused(text: str) -> None:
     with pytest.raises(InvalidRequestError, match="seats"):
         parse_seats(text)
+
+
+free_places = st.lists(st.booleans(), max_size=60).map(
+    lambda free: [number for number, is_free in enumerate(free, start=1) if is_free]
+)
+
+
+@given(free_places, st.integers(1, 8), st.integers(1, 5))
+def test_whoever_comes_together_sits_together(
+    free: list[int], quantity: int, candidates: int
+) -> None:
+    choices = choose_together(free, quantity, candidates=candidates)
+    assert len(choices) <= candidates
+    for choice in choices:
+        assert choice == tuple(range(choice[0], choice[0] + quantity))
+        assert set(choice) <= set(free)
+    taken = [place for choice in choices for place in choice]
+    assert len(set(taken)) == len(taken), "two candidates share a place"
+
+
+@given(free_places, st.integers(1, 8))
+def test_places_are_found_if_there_are_any(free: list[int], quantity: int) -> None:
+    exist = any(set(range(start, start + quantity)) <= set(free) for start in free)
+    assert bool(choose_together(free, quantity)) == exist
+
+
+def test_a_stretch_that_is_too_short_is_passed_over() -> None:
+    assert choose_together([1, 3, 4], 2) == [(3, 4)]
+
+
+def test_nobody_is_left_with_a_single_seat_if_it_can_be_helped() -> None:
+    # Taking 1 and 2 would strand 3. The four in the second stretch come first.
+    assert choose_together([1, 2, 3, 10, 11, 12, 13], 2) == [(10, 11)]
+    assert choose_together([1, 2, 3], 2) == [(1, 2)]
+    # Taking 3 and 4 would strand 5.
+    assert choose_together([1, 2, 3, 4, 5, 10, 11], 2, candidates=2) == [(1, 2), (10, 11)]
+
+
+def test_at_least_one_place_has_to_be_wanted() -> None:
+    with pytest.raises(ValueError, match="at least one place"):
+        choose_together([1, 2], 0)
 
 
 HALL = [

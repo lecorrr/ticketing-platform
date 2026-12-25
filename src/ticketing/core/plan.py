@@ -125,6 +125,38 @@ def _refuse_nonsense(sections: Sequence[Section]) -> None:
                 )
 
 
+def choose_together(
+    free: Sequence[int], quantity: int, *, candidates: int = 1
+) -> list[tuple[int, ...]]:
+    """Up to `candidates` ways to seat `quantity` people side by side, best first.
+
+    `free` holds the numbers of free places in order. A choice that leaves a single seat stranded
+    between taken ones is offered only after those that do not: nobody buys that seat later.
+    """
+    if quantity < 1:
+        raise ValueError("at least one place has to be chosen")
+    tidy: list[tuple[int, ...]] = []
+    stranding: list[tuple[int, ...]] = []
+    for run in _runs(free):
+        if len(run) < quantity:
+            continue
+        for start in range(0, len(run) - quantity + 1, quantity):
+            left, right = start, len(run) - quantity - start
+            choice = tuple(run[start : start + quantity])
+            (stranding if 1 in (left, right) else tidy).append(choice)
+            if len(tidy) == candidates:
+                return tidy
+    return (tidy + stranding)[:candidates]
+
+
+def _runs(numbers: Sequence[int]) -> Iterator[Sequence[int]]:
+    start = 0
+    for index in range(1, len(numbers) + 1):
+        if index == len(numbers) or numbers[index] != numbers[index - 1] + 1:
+            yield numbers[start:index]
+            start = index
+
+
 def sections_from(document: Sequence[Mapping[str, object]]) -> list[Section]:
     """Sections from the already validated JSON of a plan. Counts while it reads: "1-500" is five
     letters and five hundred seats, so a short request could fill the memory."""
