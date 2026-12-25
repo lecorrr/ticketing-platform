@@ -1,0 +1,24 @@
+# What the tests need, on its own ports and in memory: `make services` starts it, `make check` uses
+# it, and `make services-down` removes every trace of it.
+name: ticketing-test
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_PASSWORD: test
+      OWNER_PASSWORD: test
+      API_PASSWORD: test
+      WORKER_PASSWORD: test
+    # Safe only because nothing here is worth keeping.
+    command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+    volumes:
+      - ./deploy/postgres/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+    tmpfs: /var/lib/postgresql
+    ports: ["127.0.0.1:55432:5432"]
+    healthcheck:
+      # Over TCP: while it sets itself up the server listens on its socket only.
+      test: pg_isready --host 127.0.0.1 --username postgres
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
