@@ -1,14 +1,18 @@
 """What everybody may see: the events on sale, their seat maps and what is still free."""
 
 import asyncio
+import base64
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
+from itertools import groupby
 from uuid import UUID
 
 from ticketing.core.errors import NotFoundError
-from ticketing.db import events
-from ticketing.db.events import Upcoming
+from ticketing.db import events, places
+from ticketing.db.events import MapPlace, Upcoming
 from ticketing.db.models import Event, Hall, Zone
 from ticketing.db.session import Database
 from ticketing.services.owners import Owners
@@ -88,6 +92,8 @@ class Catalogue:
         self._database = database
         self._owners = owners
         self._events: FreshFor[PublicEvent] = FreshFor(_EVENT_FRESH_S, monotonic)
+        self._availability: FreshFor[Availability] = FreshFor(_FRESH_S, monotonic)
+        self._maps: FreshFor[Document] = FreshFor(_MAP_FRESH_S, monotonic, most=_MAPS)
 
     async def upcoming(
         self, *, city: str | None, after: tuple[datetime, UUID] | None, how_many: int
@@ -105,3 +111,73 @@ class Catalogue:
             if found is None:
                 raise NotFoundError("no such event")
             return PublicEvent(*found, await events.zones(session, event_id))
+
+    async def seat_map(self, event_id: UUID) -> Document:
+        """Sections, rows and seats. It never changes once an event is published, so it is drawn
+        once and browsers keep it; only what is free is asked for again and again."""
+        public = await self.event(event_id)
+        return await self._maps.get(event_id, lambda: self._draw_map(public))
+
+    async def _draw_map(self, public: PublicEvent) -> Document:
+        async with self._database.as_organiser(public.event.organiser_id) as session:
+            rows = await events.places_for_map(session, public.event.id)
+        return _document({"sections": _sections(rows, public.zones)})
+
+    async def availability(self, event_id: UUID) -> Availability:
+        return await self._availability.get(event_id, lambda: self._read_availability(event_id))
+
+    async def _read_availability(self, event_id: UUID) -> Availability:
+        public = await self.event(event_id)
+        async with self._database.as_organiser(public.event.organiser_id) as session:
+            taken, free = await places.availability(session, event_id)
+        document = _document(
+            {
+                "taken": _bitmap(taken),
+                "free": {str(zone.id): free.get(zone.id, 0) for zone in public.zones},
+            }
+        )
+        return Availability(document, places_left=sum(free.values()))
+
+
+def _document(content: object) -> Document:
+    body = json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode()
+    return Document(body, f'"{sha256(body).hexdigest()[:20]}"')
+
+
+def _bitmap(numbers: list[int]) -> str:
+    """Bit n is set if place n is taken. Twenty thousand places fit into 3.4 KB."""
+    bits = bytearray(max(numbers, default=0) // 8 + 1)
+    for number in numbers:
+        bits[number // 8] |= 1 << (number % 8)
+    return base64.b64encode(bits).decode()
+
+
+def _sections(rows: list[MapPlace], zones: list[Zone]) -> list[dict[str, object]]:
+    position = {zone.id: index for index, zone in enumerate(zones)}
+    sections: list[dict[str, object]] = []
+    for name, group in groupby(rows, key=lambda place: place.section):
+        members = list(group)
+        first = members[0]
+        section: dict[str, object] = {"name": name, "kind": first.kind, "y": first.y}
+        if first.kind == "standing":
+            # Its places have numbers in a row, for whoever counts what is free.
+            section |= {
+                "zone": position[first.zone_id],
+                "places": len(members),
+                "from": first.place,
+            }
+        else:
+            section["rows"] = [
+                {
+                    "label": label,
+                    "y": seats[0].y,
+                    "zone": position[seats[0].zone_id],
+                    # Place, column and the number on the seat.
+                    "seats": [[seat.place, seat.x, seat.seat_label] for seat in seats],
+                }
+                for label, seats in (
+                    (label, list(row)) for label, row in groupby(members, lambda p: p.row_label)
+                )
+            ]
+        sections.append(section)
+    return sections

@@ -24,6 +24,18 @@ class Upcoming:
     from_kop: int
 
 
+@dataclass(frozen=True, slots=True)
+class MapPlace:
+    place: int
+    zone_id: UUID
+    kind: str
+    section: str
+    row_label: str | None
+    seat_label: str | None
+    x: int
+    y: int
+
+
 async def organiser_of_event(session: AsyncSession, event_id: UUID) -> UUID | None:
     """None for a draft as well: buyers do not learn that it exists."""
     found: UUID | None = await session.scalar(
@@ -87,3 +99,21 @@ async def events_page(
 
 async def add_places(session: AsyncSession, rows: Sequence[dict[str, object]]) -> None:
     await session.execute(insert(EventPlace), rows)
+
+
+async def places_for_map(session: AsyncSession, event_id: UUID) -> list[MapPlace]:
+    rows = await session.execute(
+        select(
+            EventPlace.place,
+            EventPlace.zone_id,
+            EventPlace.kind,
+            EventPlace.section,
+            EventPlace.row_label,
+            EventPlace.seat_label,
+            EventPlace.x,
+            EventPlace.y,
+        )
+        .where(EventPlace.event_id == event_id)
+        .order_by(EventPlace.place)
+    )
+    return [MapPlace(*row) for row in rows]

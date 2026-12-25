@@ -1,5 +1,6 @@
 """Halls and events, and what the public sees of them."""
 
+import asyncio
 from datetime import timedelta
 from typing import Any
 from uuid import uuid4
@@ -11,6 +12,8 @@ from tests.integration.conftest import NewOrganiser
 from tests.support.clock import Clock
 from tests.support.people import Organiser
 from tests.support.shows import PLAN, put_on
+from tests.support.statements import statements
+from ticketing.container import Container
 
 
 async def add_hall(organiser: Organiser, **changes: Any) -> httpx.Response:
@@ -115,3 +118,34 @@ async def test_what_is_on_is_listed_by_date_and_page_by_page(
             break
     assert len(set(listed)) == len(listed)
     assert listed[-3:] == ids
+
+
+async def test_a_map_does_not_change_and_can_be_kept(
+    organiser: Organiser, api: httpx.AsyncClient
+) -> None:
+    show = await put_on(organiser)
+    first = await api.get(f"/v1/events/{show.id}/map")
+    assert "max-age" in first.headers["cache-control"]
+    seats, standing = first.json()["sections"]
+    assert [len(row["seats"]) for row in seats["rows"]] == [10, 10, 10]
+    # The page finds the free ones among the standing places by their numbers.
+    last_seat = max(place for row in seats["rows"] for place, _, _ in row["seats"])
+    assert (standing["kind"], standing["places"]) == ("standing", 50)
+    assert standing["from"] > last_seat
+    again = await api.get(
+        f"/v1/events/{show.id}/map", headers={"if-none-match": first.headers["etag"]}
+    )
+    assert (again.status_code, again.content) == (304, b"")
+
+
+@pytest.mark.parametrize("what", ["", "/map", "/availability"])
+async def test_a_crowd_costs_the_database_what_one_visitor_does(
+    organiser: Organiser, api: httpx.AsyncClient, web: Container, what: str
+) -> None:
+    quiet, wanted = await put_on(organiser), await put_on(organiser)
+    with statements(web) as for_one:
+        assert (await api.get(f"/v1/events/{quiet.id}{what}")).status_code == 200
+    with statements(web) as for_many:
+        crowd = [api.get(f"/v1/events/{wanted.id}{what}") for _ in range(50)]
+        assert {answer.status_code for answer in await asyncio.gather(*crowd)} == {200}
+    assert len(for_many) == len(for_one) > 0
