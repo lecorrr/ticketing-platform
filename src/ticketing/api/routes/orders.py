@@ -146,3 +146,9 @@ async def make_order(
 @router.get("/orders/{order_id}")
 async def show_order(order_id: Owned, container: Wired) -> OrderAnswer:
     return order_answer(await container.orders.view(order_id))
+
+
+@router.delete("/orders/{order_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_order(order_id: Owned, container: Wired) -> None:
+    """Let the places go before paying. A paid order is refunded by the organiser."""
+    await container.orders.cancel(order_id)

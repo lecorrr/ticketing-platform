@@ -46,6 +46,10 @@ async def organiser_of_order(session: AsyncSession, order_id: UUID) -> UUID | No
     return found
 
 
+async def find(session: AsyncSession, order_id: UUID, *, lock: bool = False) -> Order | None:
+    return await session.get(Order, order_id, with_for_update=lock)
+
+
 async def with_event(session: AsyncSession, order_id: UUID) -> tuple[Order, Event, Hall] | None:
     rows = await session.execute(
         select(Order, Event, Hall)

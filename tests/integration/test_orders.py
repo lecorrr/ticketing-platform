@@ -123,6 +123,26 @@ async def test_a_buyer_cannot_pass_the_limit_with_many_requests_at_once(
     assert {a.json()["code"] for a in answers if a.status_code == 409} == {"buyer_limit"}
 
 
+async def test_a_buyer_lets_places_go(organiser: Organiser, api: httpx.AsyncClient) -> None:
+    show = await put_on(organiser)
+    made = await order(api, show, places=[1, 2])
+    path, token = f"/v1/orders/{made.json()['id']}", {"x-order-token": made.json()["token"]}
+    assert (await api.delete(path, headers=token)).status_code == 204
+    assert (await api.delete(path, headers=token)).status_code == 204, "the second time is fine"
+    assert (await order(api, show, places=[1, 2])).status_code == 201
+
+
+async def test_an_order_opens_only_with_its_own_token(
+    organiser: Organiser, api: httpx.AsyncClient
+) -> None:
+    show = await put_on(organiser)
+    first, second = await order(api, show, places=[1]), await order(api, show, places=[2])
+    path = f"/v1/orders/{first.json()['id']}"
+    for headers in ({}, {"x-order-token": "guess"}, {"x-order-token": second.json()["token"]}):
+        assert (await api.get(path, headers=headers)).status_code == 404
+        assert (await api.delete(path, headers=headers)).status_code == 404
+
+
 async def test_nothing_is_sold_outside_the_sale(
     organiser: Organiser, api: httpx.AsyncClient, clock: Clock
 ) -> None:

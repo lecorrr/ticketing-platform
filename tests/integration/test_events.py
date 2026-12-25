@@ -13,7 +13,7 @@ import pytest
 from tests.integration.conftest import NewOrganiser
 from tests.support.clock import Clock
 from tests.support.people import Organiser
-from tests.support.shows import PLAN, put_on
+from tests.support.shows import PLAN, SEATS, order, put_on
 from tests.support.statements import statements
 from ticketing.container import Container
 from ticketing.core.errors import BusyError
@@ -170,6 +170,20 @@ async def _live_maps(web: Container) -> AsyncIterator[None]:
         await asyncio.sleep(0.01)
     yield
     listening.cancel()
+
+
+@pytest.mark.usefixtures("_live_maps")
+async def test_everybody_who_looks_sees_a_seat_go_and_come_back(
+    organiser: Organiser, api: httpx.AsyncClient, web: Container
+) -> None:
+    show, other = await put_on(organiser), await put_on(organiser)
+    async with web.live.follow(show.id) as changes, web.live.follow(other.id) as elsewhere:
+        made = await order(api, show, places=[SEATS[4]])
+        assert await next_change(changes) == {"taken": [SEATS[4]], "freed": []}
+        token = {"x-order-token": made.json()["token"]}
+        await api.delete(f"/v1/orders/{made.json()['id']}", headers=token)
+        assert await next_change(changes) == {"taken": [], "freed": [SEATS[4]]}
+        assert elsewhere.empty()
 
 
 @pytest.mark.usefixtures("_live_maps")

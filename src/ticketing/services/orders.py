@@ -26,7 +26,7 @@ from ticketing.core.errors import (
 )
 from ticketing.core.ids import new_order_number
 from ticketing.core.money import service_fee
-from ticketing.core.orders import OrderStatus
+from ticketing.core.orders import OrderStatus, become
 from ticketing.core.plan import choose_together
 from ticketing.db import orders, places
 from ticketing.db.models import Event, Order, Payment
@@ -246,6 +246,23 @@ class OrderService:
         organiser_id = await self._owners.of_order(order_id)
         async with self._database.as_organiser(organiser_id) as session:
             return await read_order(session, order_id)
+
+    async def cancel(self, order_id: UUID) -> None:
+        """The buyer changed their mind before paying."""
+        organiser_id = await self._owners.of_order(order_id)
+        async with self._database.as_organiser(organiser_id) as session:
+            order = await orders.find(session, order_id, lock=True)
+            if order is None or order.status == OrderStatus.CANCELLED:
+                return
+            freed = await self._let_go(session, order, OrderStatus.CANCELLED)
+        await self._live.announce(order.event_id, freed=freed)
+
+    async def _let_go(self, session: AsyncSession, order: Order, status: OrderStatus) -> list[int]:
+        order.status = become(OrderStatus(order.status), status)
+        order.hold_expires_at = None
+        freed = await places.free(session, order.id)
+        self._metrics.places.labels("freed").inc(len(freed))
+        return freed
 
 
 async def read_order(session: AsyncSession, order_id: UUID) -> OrderView:
