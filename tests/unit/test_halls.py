@@ -16,6 +16,7 @@ from ticketing.core.plan import (
     parse_seats,
     sections_from,
 )
+from ticketing.core.zones import Cover, ZoneSpec, assign_zones
 
 blocks = st.lists(st.integers(1, 12), min_size=1, max_size=4)
 seated = st.lists(blocks, min_size=1, max_size=6)
@@ -166,3 +167,49 @@ HALL = [
 
 def places() -> list[Place]:
     return number_places(HALL)
+
+
+def test_a_zone_covers_a_section_or_some_of_its_rows() -> None:
+    zones = [
+        ZoneSpec("Перший ряд", 90000, (Cover("Партер", frozenset({"1"})),)),
+        ZoneSpec("Решта", 50000, (Cover("Партер", frozenset({"2"})), Cover("Балкон"))),
+        ZoneSpec("Стоячі", 20000, (Cover("Фан-зона"),)),
+    ]
+    assert assign_zones(places(), zones) == [0] * 4 + [1] * 6 + [2] * 3
+
+
+def test_all_rows_of_a_section_can_be_named_one_by_one() -> None:
+    zones = [
+        ZoneSpec("Партер", 50000, (Cover("Партер", frozenset({"1", "2"})),)),
+        ZoneSpec("Балкон", 30000, (Cover("Балкон"),)),
+        ZoneSpec("Стоячі", 20000, (Cover("Фан-зона"),)),
+    ]
+    assert assign_zones(places(), zones) == [0] * 8 + [1] * 2 + [2] * 3
+
+
+@pytest.mark.parametrize(
+    ("covers", "problem"),
+    [
+        ([("Партер", None), ("Фан-зона", None)], "section 'Балкон', row '1' is in no zone"),
+        ([("Партер", None), ("Балкон", None)], "section 'Фан-зона' is in no zone"),
+        ([("Партер", None), ("Партер", {"1"})], "section 'Партер', row '1' is in two zones"),
+        ([("Галерея", None)], "no section 'Галерея'"),
+        ([("Партер", {"1", "9"})], "does not have all of these rows"),
+        ([("Галерея", {"1"})], "does not have all of these rows"),
+    ],
+)
+def test_every_place_has_exactly_one_price(
+    covers: list[tuple[str, set[str] | None]], problem: str
+) -> None:
+    zones = [
+        ZoneSpec(f"Z{index}", 10000, (Cover(section, None if rows is None else frozenset(rows)),))
+        for index, (section, rows) in enumerate(covers)
+    ]
+    with pytest.raises(InvalidRequestError, match=problem):
+        assign_zones(places(), zones)
+
+
+def test_seats_and_standing_room_do_not_share_a_zone() -> None:
+    everything = tuple(Cover(section.name) for section in HALL)
+    with pytest.raises(InvalidRequestError, match="either seats or standing room"):
+        assign_zones(places(), [ZoneSpec("Усе", 10000, everything)])
