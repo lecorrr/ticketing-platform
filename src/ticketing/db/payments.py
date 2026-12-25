@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from hashlib import sha256
 from uuid import UUID
 
@@ -120,6 +121,10 @@ async def refunds_of(session: AsyncSession, order_id: UUID) -> list[Refund]:
     )
 
 
+async def refunds_of_payment(session: AsyncSession, payment_id: UUID) -> list[Refund]:
+    return list(await session.scalars(select(Refund).where(Refund.payment_id == payment_id)))
+
+
 async def another_in_flight(session: AsyncSession, refund: Refund) -> bool:
     found = await session.scalar(
         select(Refund.id).where(
@@ -211,4 +216,18 @@ async def callback_handled(session: AsyncSession, callback_id: int) -> None:
         .where(ProviderEvent.id == callback_id)
         .values(handled_at=func.now())
         .execution_options(synchronize_session=False)
+    )
+
+
+async def succeeded_between(
+    session: AsyncSession, provider: str, since: datetime, until: datetime
+) -> list[Payment]:
+    return list(
+        await session.scalars(
+            select(Payment).where(
+                Payment.provider == provider,
+                Payment.succeeded_at >= since,
+                Payment.succeeded_at < until,
+            )
+        )
     )

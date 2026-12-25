@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -12,6 +13,7 @@ from tests.support.shows import order, put_on
 from tests.support.simulators import Providers
 from ticketing.container import Container
 from ticketing.core.access import Role
+from ticketing.services.reconcile import Kind
 
 BOTH = pytest.mark.parametrize("provider", ["liqpay", "monobank"])
 
@@ -213,3 +215,45 @@ async def test_a_cancelled_event_gives_everybody_everything_back(
         show.id,
     )
     assert left == 0, "somebody still has money of a cancelled event"
+
+
+async def test_the_nightly_comparison_finds_what_everything_else_missed(
+    organiser: Organiser, shop: Shop, clock: Clock, superuser: asyncpg.Connection
+) -> None:
+    show = await put_on(organiser)
+    good = await shop.buy(show, [1])
+    by_hand = await shop.buy(show, [2], provider="liqpay")
+    payment = (await by_hand.own())["payments"][0]
+    account = shop.providers.simulators.bank.by_reference("liqpay", payment["id"])
+    assert account is not None
+    shop.providers.simulators.bank.give_back(account, 1000, None)
+    other_amount = await shop.buy(show, [5])
+    ref = (await other_amount.own())["payments"][0]["provider_ref"]
+    shop.providers.simulators.bank.payments["monobank", ref].amount_kop += 100
+    missed = await shop.hold(show, [3])
+    shop.providers.faults(lost_callbacks=1)
+    await missed.pay("monobank")
+    vanished = await shop.buy_quietly(show, [4])
+    del shop.providers.simulators.bank.payments["monobank", vanished]
+    clock.forward(minutes=1)
+    found = await shop.worker.reconciliation.compare(clock() - timedelta(hours=3), clock())
+    here = {
+        difference.kind: difference
+        for difference in found
+        if difference.payment_id
+        and await superuser.fetchval(
+            "SELECT organiser_id FROM payments WHERE id = $1", difference.payment_id
+        )
+        == organiser.id
+    }
+    assert set(here) == {
+        Kind.OTHER_REFUND,
+        Kind.MISSED,
+        Kind.UNKNOWN_THERE,
+        Kind.OTHER_AMOUNT,
+    }
+    assert (here[Kind.OTHER_AMOUNT].ours_kop, here[Kind.OTHER_AMOUNT].theirs_kop) == (52500, 52600)
+    assert here[Kind.OTHER_REFUND].theirs_kop == 1000
+    assert here[Kind.UNKNOWN_THERE].provider_ref == vanished
+    assert (await missed.see())["status"] == "paid", "it was found and not put right"
+    assert (await good.see())["status"] == "paid"

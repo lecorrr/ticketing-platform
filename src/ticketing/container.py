@@ -28,6 +28,7 @@ from ticketing.services.links import Links
 from ticketing.services.orders import OrderService
 from ticketing.services.owners import Owners
 from ticketing.services.payments import PaymentService
+from ticketing.services.reconcile import Reconciliation
 from ticketing.services.refunds import RefundService
 from ticketing.services.reports import ReportService
 from ticketing.services.sessions import SessionService
@@ -240,6 +241,15 @@ class Container:
             live=self.live,
             metrics=self.metrics,
             clock=self.clock,
+        )
+
+    @cached_property
+    def reconciliation(self) -> Reconciliation:
+        return Reconciliation(
+            database=self.database,
+            providers=self.providers,
+            settlement=self.settlement,
+            metrics=self.metrics,
         )
 
     @cached_property

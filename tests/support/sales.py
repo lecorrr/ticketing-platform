@@ -9,6 +9,7 @@ import httpx
 from tests.support.shows import Show, order
 from tests.support.simulators import Providers
 from ticketing.container import Container
+from ticketing.core.payments import Provider
 
 
 @dataclass
@@ -30,6 +31,18 @@ class Shop:
         await purchase.pay(provider)
         assert (await purchase.see())["status"] == "paid"
         return purchase
+
+    async def buy_quietly(self, show: Show, places: list[int]) -> str:
+        """Bought although the callback got lost. Returns monobank's number of the payment."""
+        purchase = await self.hold(show, places)
+        await purchase.pay("monobank")
+        payment = (await purchase.own())["payments"][0]
+        report = await self.worker.providers[Provider.MONOBANK].report(
+            UUID(payment["id"]), payment["provider_ref"]
+        )
+        assert report is not None
+        await self.worker.settlement.apply(report)
+        return report.provider_ref
 
 
 @dataclass

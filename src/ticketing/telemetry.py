@@ -124,6 +124,13 @@ class Metrics:
             registry=self.registry,
             multiprocess_mode="livemax",
         )
+        self.differences = Gauge(
+            "ticketing_reconciliation_differences",
+            "Payments where our books and the provider's disagree, at the last comparison",
+            ["provider"],
+            registry=self.registry,
+            multiprocess_mode="mostrecent",
+        )
         self.broken_rules = Gauge(
             "ticketing_broken_rules",
             "Rules about seats and money that did not hold at the last look at all rows",
