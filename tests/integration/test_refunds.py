@@ -147,6 +147,28 @@ async def test_two_refunds_of_one_payment_go_one_after_the_other(
     assert given_back(shop.providers, purchase, own["payments"][0]) == 105000
 
 
+async def test_a_refused_refund_waits_for_a_person(
+    organiser: Organiser, shop: Shop, clock: Clock
+) -> None:
+    purchase = await shop.buy(await put_on(organiser), [1])
+    payment = (await purchase.own())["payments"][0]
+    bank = shop.providers.simulators.bank
+    account = bank.by_reference("monobank", payment["id"])
+    assert account is not None
+    account.status = "failure"  # so there is nothing to take the money from
+    await purchase.refund()
+    await send(shop, organiser, purchase)
+    refund = (await purchase.own())["refunds"][0]
+    assert refund["status"] == "failed"
+    assert "BAD_REQUEST" in refund["failure"]
+    account.status = "success"
+    path = f"/v1/organiser/refunds/{refund['id']}/retry"
+    assert (await organiser.owner.post(path)).status_code == 202
+    await send(shop, organiser, purchase)
+    assert (await purchase.own())["refunds"][0]["status"] == "succeeded"
+    assert (await organiser.owner.post(path)).status_code == 409
+
+
 async def test_only_those_who_may_refund_do(organiser: Organiser, shop: Shop) -> None:
     purchase = await shop.buy(await put_on(organiser), [1])
     path = f"/v1/organiser/orders/{purchase.id}/refunds"

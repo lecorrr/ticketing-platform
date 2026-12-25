@@ -273,6 +273,30 @@ class RefundService:
             refund_id=refund.id,
         )
 
+    async def try_again(self, principal: Principal, refund_id: UUID) -> None:
+        """After a person has found out why a refund failed and put it right."""
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            refund = await payments.find_refund(session, refund_id, lock=True)
+            if refund is None:
+                raise NotFoundError("no such refund")
+            if refund.status != RefundStatus.FAILED:
+                raise ConflictError(f"this refund is {refund.status}")
+            refund.status = RefundStatus.REQUESTED
+            refund.next_attempt_at = self._clock()
+            await people.record(
+                session,
+                "refund_tried_again",
+                organiser_id=principal.organiser_id,
+                staff_id=principal.staff_id,
+                object_id=refund.id,
+            )
+            await announce(
+                session,
+                Topic.SEND_REFUND,
+                organiser_id=principal.organiser_id,
+                object_id=refund.id,
+            )
+
 
 def _found_in(report: PaymentReport, refund: Refund, before_kop: int) -> RefundStatus | None:
     """What a provider's report says about our refund; None if it never arrived there."""

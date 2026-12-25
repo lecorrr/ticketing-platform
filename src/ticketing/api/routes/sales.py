@@ -90,3 +90,9 @@ async def refund(
         principal, order_id, wanted=body.places, idempotency_key=idempotency_key
     )
     return RefundLine.model_validate(made)
+
+
+@router.post("/refunds/{refund_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+async def retry_refund(refund_id: UUID, principal: Refunder, container: Wired) -> None:
+    """After a refund was refused and the cause is dealt with."""
+    await container.refunds.try_again(principal, refund_id)
