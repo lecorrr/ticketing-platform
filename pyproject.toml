@@ -92,6 +92,7 @@ max-args = 9
 # PT012: what raises is often the end of the transaction, so the block holds its statements.
 "tests/**" = ["PT012", "S101", "S105", "S106", "S311", "S603", "S607", "PLR0913"]
 "simulators/**" = ["S311"]
+"src/ticketing/cli.py" = ["T20"]
 
 [tool.mypy]
 strict = true
@@ -148,6 +149,8 @@ include_external_packages = true
 name = "Layers: entry points, wiring, services, adapters, core"
 type = "layers"
 layers = [
+    "ticketing.cli",
+    "ticketing.commands",
     "ticketing.api | ticketing.jobs",
     "ticketing.container",
     "ticketing.services",

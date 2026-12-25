@@ -5,12 +5,18 @@ import logging
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TextIO
 
 import httpx
 from opentelemetry import context, trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.celery import CeleryInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 from sqlalchemy import Engine
@@ -44,6 +50,36 @@ class JsonLines(logging.Formatter):
         if record.exc_info:
             line["error"] = self.formatException(record.exc_info)
         return json.dumps(line, ensure_ascii=False, default=str)
+
+
+def start_logging(service: str, version: str, level: str, stream: TextIO) -> None:
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonLines(service, version))
+    logging.basicConfig(level=level, handlers=[handler], force=True)
+    # The program's own access log says the same with the request's id, httpx logs whole
+    # addresses, and fontTools reports every glyph it leaves out of a ticket.
+    # Celery would write two lines for every task, and there is one every few seconds.
+    for name in ("uvicorn.access", "httpx", "httpcore", "fontTools", "celery"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
+def start_tracing(
+    otlp_url: str, *, service: str, version: str, environment: str, ratio: float
+) -> None:
+    """Send spans to a collector: what this process receives, sends and asks the database."""
+    provider = TracerProvider(
+        resource=Resource.create(
+            {
+                "service.name": f"ticketing-{service}",
+                "service.version": version,
+                "deployment.environment.name": environment,
+            }
+        ),
+        sampler=ParentBased(TraceIdRatioBased(ratio)),
+    )
+    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(f"{otlp_url}/v1/traces")))
+    trace.set_tracer_provider(provider)
+    CeleryInstrumentor().instrument()
 
 
 def trace_queries(engine: Engine) -> None:

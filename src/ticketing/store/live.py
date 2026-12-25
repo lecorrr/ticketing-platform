@@ -56,6 +56,10 @@ class LiveMap:
         """Streams end here. A browser connects again by itself, to another process."""
         return self._ended
 
+    def end(self) -> None:
+        self._ended = True
+        self._tell_everybody_to_look_again()
+
     @asynccontextmanager
     async def follow(self, event_id: UUID) -> AsyncIterator[asyncio.Queue[str | None]]:
         """The changes of one event. None in the queue means some were missed and the browser

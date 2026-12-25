@@ -1,6 +1,7 @@
 """What holds for every route: limits on size, errors that give nothing away, and what the program
 does while something it needs is gone."""
 
+import asyncio
 from collections.abc import AsyncIterator, Iterator
 from inspect import iscoroutinefunction
 from uuid import uuid4
@@ -13,14 +14,15 @@ from fastapi.routing import APIRoute
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
+from starlette.types import Message
 
 from tests.support.people import Organiser
 from tests.support.settings import DATABASE
 from tests.support.shows import order, put_on
 from ticketing.api.app import ROUTERS, create_app
-from ticketing.api.gate import Gated
+from ticketing.api.gate import Gate, Gated
 from ticketing.container import Container
-from ticketing.core.errors import UnavailableError
+from ticketing.core.errors import NotFoundError, UnavailableError
 from ticketing.db.session import Database
 
 BIG = 600 * 1024
@@ -112,6 +114,38 @@ def test_every_route_counts_except_those_for_machines() -> None:
     assert ungated == {"/health/live", "/health/ready", "/v1/callbacks/{provider}"}
 
 
+async def test_too_many_at_once_are_told_to_come_back(
+    web: Container, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With room for two: the third who looks around is turned away, somebody with an order is
+    not, and as soon as the answers are out there is room again."""
+    app = create_app(lambda: web)
+    app.state.gate = gate = Gate(2)
+    both_there, go_on = asyncio.Barrier(3), asyncio.Event()
+
+    async def slow(*_: object, **__: object) -> None:
+        await both_there.wait()
+        await go_on.wait()
+        raise NotFoundError("no such event")
+
+    monkeypatch.setattr(web.catalogue, "event", slow)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as api:
+        looking = [asyncio.create_task(api.get(f"/v1/events/{uuid4()}")) for _ in range(2)]
+        await both_there.wait()
+        assert gate.in_progress == 2
+        turned_away = await api.get("/v1/events")
+        assert (turned_away.status_code, turned_away.json()["code"]) == (503, "busy")
+        assert 2 <= int(turned_away.headers["retry-after"]) <= 6
+        buying = await api.get(f"/v1/orders/{uuid4()}", headers={"x-order-token": "x"})
+        assert buying.status_code == 404
+        assert (await api.post("/v1/callbacks/liqpay", data={})).status_code == 401
+        go_on.set()
+        assert {answer.status_code for answer in await asyncio.gather(*looking)} == {404}
+        assert gate.in_progress == 0
+        assert (await api.get("/v1/events")).status_code == 200
+
+
 async def test_an_outage_is_noted_in_one_line(
     api: httpx.AsyncClient,
     web: Container,
@@ -158,6 +192,36 @@ async def test_what_buyers_sent_does_not_get_into_the_log_with_an_error(web: Con
             )
     assert "division by zero" in str(raised.value)
     assert "lesya@x.ua" not in str(raised.value)
+
+
+@pytest.mark.parametrize("path", ["/v1/callbacks/liqpay", "/v1/staff/sign-in"])
+async def test_a_visitor_who_hangs_up_is_not_an_error_of_ours(
+    web: Container, caplog: pytest.LogCaptureFixture, path: str
+) -> None:
+    async def hung_up() -> Message:
+        return {"type": "http.disconnect"}
+
+    async def send(message: Message) -> None:
+        answers.append(message)
+
+    caplog.set_level("INFO")
+    answers: list[Message] = []
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json"), (b"content-length", b"50")],
+        "client": ("203.0.113.7", 1234),
+        "server": ("test", 80),
+        "scheme": "http",
+    }
+    await create_app(lambda: web)(scope, hung_up, send)
+    assert answers == [], "nobody is there to read an answer"
+    [noted] = [record for record in caplog.records if record.message == "request"]
+    assert vars(noted)["status"] == 499
+    assert not [record for record in caplog.records if record.levelname != "INFO"]
 
 
 async def test_connections_that_the_database_closed_are_replaced(
