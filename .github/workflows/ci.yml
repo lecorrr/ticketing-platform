@@ -26,6 +26,8 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.32"
+      # As on a machine with many projects: Docker has no range of addresses left to give.
+      - run: while docker network create "taken-$((n += 1))"; do :; done
       - run: make install services
       - run: make check
       - run: make mutate

@@ -1,10 +1,14 @@
 # What the tests need, on its own ports and in memory: `make services` starts it, `make check` uses
 # it, and `make services-down` removes every trace of it.
+#
+# No network of its own: nothing here talks to anything else here, and on a machine with many
+# projects Docker has no range of addresses left to give.
 name: ticketing-test
 
 services:
   postgres:
     image: postgres:18.7-alpine
+    network_mode: bridge
     environment:
       POSTGRES_PASSWORD: test
       OWNER_PASSWORD: test
@@ -25,6 +29,7 @@ services:
 
   redis:
     image: redis:8.12.2-alpine
+    network_mode: bridge
     command: redis-server --save "" --appendonly no
     ports: ["127.0.0.1:55379:6379"]
     healthcheck:
@@ -35,6 +40,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:4.4.2-alpine
+    network_mode: bridge
     environment:
       RABBITMQ_DEFAULT_USER: test
       RABBITMQ_DEFAULT_PASS: test
@@ -49,4 +55,5 @@ services:
 
   mailpit:
     image: axllent/mailpit:v1.35.1
+    network_mode: bridge
     ports: ["127.0.0.1:55025:1025", "127.0.0.1:55080:8025"]
