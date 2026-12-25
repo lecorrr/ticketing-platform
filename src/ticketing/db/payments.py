@@ -33,6 +33,18 @@ async def organiser_of_payment(session: AsyncSession, payment_id: UUID) -> UUID 
     return found
 
 
+async def _due(session: AsyncSession, function: str, how_many: int) -> list[tuple[UUID, UUID]]:
+    rows = await session.execute(
+        text(f"SELECT organiser_id, id FROM lookup.{function}(:n)"),  # noqa: S608 - our own names
+        {"n": how_many},
+    )
+    return [(row.organiser_id, row.id) for row in rows]
+
+
+async def due_for_check(session: AsyncSession, *, how_many: int) -> list[tuple[UUID, UUID]]:
+    return await _due(session, "payments_due_for_check", how_many)
+
+
 async def find(session: AsyncSession, payment_id: UUID, *, lock: bool = False) -> Payment | None:
     return await session.get(Payment, payment_id, with_for_update=lock, populate_existing=lock)
 
@@ -43,6 +55,21 @@ async def open_payment(session: AsyncSession, order_id: UUID, provider: str) -> 
             Payment.order_id == order_id,
             Payment.provider == provider,
             Payment.status.in_(("created", "pending")),
+        )
+    )
+
+
+async def may_have_succeeded(session: AsyncSession, order_id: UUID) -> list[UUID]:
+    """Payments of which we do not know it. A declined one is among them: the buyer may have tried
+    another card on the same page since."""
+    return list(
+        await session.scalars(
+            select(Payment.id)
+            .where(
+                Payment.order_id == order_id,
+                Payment.status.in_(("created", "pending", "failed")),
+            )
+            .order_by(Payment.id)
         )
     )
 

@@ -45,6 +45,15 @@ async def start_payment(order_id: Owned, body: StartPayment, container: Wired) -
     return PayFormAnswer.model_validate(form)
 
 
+@router.post("/orders/{order_id}/payments/returned", status_code=status.HTTP_202_ACCEPTED)
+async def returned(order_id: Owned, container: Wired) -> None:
+    """The buyer is back from the provider's page and the order is still not paid a few seconds
+    later. The provider is asked now, in case its callback got lost."""
+    await container.limiter.take(limits.RETURNED, str(order_id))
+    organiser_id = await container.owners.of_order(order_id)
+    await container.payments.ask_soon(organiser_id, order_id)
+
+
 @callbacks.post("/{provider}")
 async def callback(provider: Provider, request: Request, container: Wired) -> dict[str, str]:
     """For the providers. Who sent it is proved by the signature over the body, so the body is

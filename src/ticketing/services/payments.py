@@ -11,6 +11,7 @@ from ticketing.core.errors import (
     InvalidRequestError,
     NotFoundError,
     ProviderRejectedError,
+    TicketingError,
 )
 from ticketing.core.orders import HOLDING, OrderStatus, become
 from ticketing.core.payments import (
@@ -191,6 +192,33 @@ class PaymentService:
             log.exception("a callback was not handled", extra={"callback_id": callback.id})
             return False
         return True
+
+    async def ask_soon(self, organiser_id: UUID, order_id: UUID) -> None:
+        """Somebody has been to a provider's page for this order and we have heard nothing."""
+        async with self._database.as_organiser(organiser_id) as session:
+            for payment_id in await payments.may_have_succeeded(session, order_id):
+                await announce(
+                    session,
+                    Topic.CHECK_PAYMENT,
+                    organiser_id=organiser_id,
+                    object_id=payment_id,
+                )
+
+    async def check_due(self, *, how_many: int = 200) -> int:
+        """Ask about payments whose provider has been silent for too long."""
+        async with self._database.as_nobody() as session:
+            due = await payments.due_for_check(session, how_many=how_many)
+        checked = 0
+        for organiser_id, payment_id in due:
+            try:
+                await self.check(organiser_id, payment_id)
+                checked += 1
+            except TicketingError as error:
+                log.warning(
+                    "a payment could not be checked",
+                    extra={"payment_id": payment_id, "problem": str(error)},
+                )
+        return checked
 
     async def check(self, organiser_id: UUID, payment_id: UUID) -> None:
         now = self._clock()

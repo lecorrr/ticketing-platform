@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import asyncpg
 import httpx
 import pytest
+from sqlalchemy import text
 
 from tests.support.clock import Clock
 from tests.support.people import Organiser
@@ -70,6 +71,45 @@ async def test_the_pay_button_pressed_twice_opens_the_same_payment(
 
 
 @BOTH
+async def test_a_callback_that_never_came_is_made_up_for_by_asking(
+    organiser: Organiser, shop: Shop, clock: Clock, provider: str
+) -> None:
+    shop.providers.faults(lost_callbacks=1)
+    purchase = await shop.hold(await put_on(organiser), [1])
+    await purchase.pay(provider)
+    assert (await purchase.see())["status"] == "awaiting_payment"
+    clock.forward(minutes=3)
+    payment = (await purchase.own())["payments"][0]
+    await shop.worker.payments.check(organiser.id, payment["id"])
+    assert (await purchase.see())["status"] == "paid"
+
+
+async def test_a_buyer_who_comes_back_does_not_wait_for_a_lost_callback(
+    organiser: Organiser, shop: Shop, superuser: asyncpg.Connection
+) -> None:
+    shop.providers.faults(lost_callbacks=1)
+    purchase = await shop.hold(await put_on(organiser), [1])
+    await purchase.pay("liqpay")
+    back = f"/v1/orders/{purchase.id}/payments/returned"
+    assert (await shop.api.post(back, headers=purchase.headers)).status_code == 202
+    asked = await superuser.fetch(
+        "SELECT organiser_id, object_id FROM outbox WHERE topic = 'payments.check'"
+        " AND organiser_id = $1",
+        organiser.id,
+    )
+    assert [str(row["object_id"]) for row in asked] == [
+        payment["id"] for payment in (await purchase.own())["payments"]
+    ]
+    await shop.worker.payments.check(asked[0]["organiser_id"], asked[0]["object_id"])
+    assert (await purchase.see())["status"] == "paid"
+    for _ in range(5):
+        assert (await shop.api.post(back, headers=purchase.headers)).status_code == 202
+    assert (await shop.api.post(back, headers=purchase.headers)).status_code == 429
+    count = "SELECT count(*) FROM outbox WHERE topic = 'payments.check' AND organiser_id = $1"
+    assert await superuser.fetchval(count, organiser.id) == 1, "it is paid; nothing to ask about"
+
+
+@BOTH
 async def test_callbacks_that_come_twice_or_out_of_order_change_nothing(
     organiser: Organiser, shop: Shop, superuser: asyncpg.Connection, provider: str
 ) -> None:
@@ -96,6 +136,29 @@ async def test_a_declined_card_can_be_followed_by_a_good_one(
     seen = await purchase.see()
     assert (seen["status"], seen["payment"]["status"]) == ("awaiting_payment", "failed")
     await purchase.pay("liqpay")
+    assert (await purchase.see())["status"] == "paid"
+
+
+@BOTH
+async def test_a_second_card_on_the_same_page_counts_although_its_callback_got_lost(
+    organiser: Organiser, shop: Shop, superuser: asyncpg.Connection, provider: str
+) -> None:
+    purchase = await shop.hold(await put_on(organiser), [1])
+    form = await purchase.pay(provider, "failure")
+    [payment] = (await purchase.own())["payments"]
+    await shop.worker.payments.check(organiser.id, payment["id"])
+    assert (await purchase.see())["payment"]["status"] == "failed", "asking changes nothing"
+
+    shop.providers.faults(lost_callbacks=1)
+    await shop.providers.pay(form, "success")
+    back = f"/v1/orders/{purchase.id}/payments/returned"
+    assert (await shop.api.post(back, headers=purchase.headers)).status_code == 202
+    asked = await superuser.fetchval(
+        "SELECT object_id FROM outbox WHERE topic = 'payments.check' AND organiser_id = $1",
+        organiser.id,
+    )
+    assert str(asked) == payment["id"]
+    await shop.worker.payments.check(organiser.id, asked)
     assert (await purchase.see())["status"] == "paid"
 
 
@@ -242,6 +305,51 @@ async def test_a_signed_callback_about_nothing_of_ours_is_put_aside(
     await shop.worker.payments.handle_callbacks()
     handled = await superuser.fetchval("SELECT handled_at FROM provider_events WHERE id = $1", row)
     assert handled is not None
+
+
+async def test_a_provider_that_is_down_does_not_hold_up_questions_to_the_other(
+    organiser: Organiser, shop: Shop, clock: Clock
+) -> None:
+    show = await put_on(organiser)
+    shop.providers.faults(lost_callbacks=1)
+    first, second = await shop.hold(show, [1]), await shop.hold(show, [2])
+    await first.pay("monobank")
+    await second.pay("liqpay")
+    shop.providers.faults(lost_callbacks=1, down=["monobank"])
+    clock.forward(minutes=3)
+    await _make_due(shop, organiser)
+    assert await shop.worker.payments.check_due() == 1
+    assert (await first.see())["status"] == "awaiting_payment"
+    assert (await second.see())["status"] == "paid"
+
+
+async def _make_due(shop: Shop, organiser: Organiser) -> None:
+    """What is due is decided by the database's clock, which a test cannot move."""
+    async with shop.worker.database.as_organiser(organiser.id) as session:
+        await session.execute(
+            text("UPDATE payments SET next_check_at = now() WHERE next_check_at IS NOT NULL")
+        )
+
+
+@BOTH
+@pytest.mark.parametrize("forgotten", [False, True], ids=["", "forgotten by the provider"])
+async def test_a_payment_that_nobody_makes_is_given_up_in_the_end(
+    organiser: Organiser, shop: Shop, clock: Clock, provider: str, forgotten: bool
+) -> None:
+    purchase = await shop.hold(await put_on(organiser), [1])
+    await purchase.form(provider)
+    [payment] = (await purchase.own())["payments"]
+    if forgotten:
+        known = shop.providers.simulators.bank.payments
+        for key in [key for key, made in known.items() if made.reference == payment["id"]]:
+            del known[key]
+    clock.forward(hours=1)
+    assert await shop.worker.orders.expire(organiser.id, purchase.id)
+    await shop.worker.payments.check(organiser.id, UUID(payment["id"]))
+    assert (await purchase.own())["payments"][0]["status"] in {"created", "pending"}
+    clock.forward(hours=2)
+    await shop.worker.payments.check(organiser.id, UUID(payment["id"]))
+    assert (await purchase.own())["payments"][0]["status"] == "expired"
 
 
 async def test_a_provider_that_is_not_set_up_is_not_offered(
