@@ -99,8 +99,15 @@ plugins = ["pydantic.mypy"]
 files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg.*"]
+module = ["asyncpg.*", "opentelemetry.instrumentation.celery.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# The tracing instrumentation and parts of the Prometheus client have no types.
+module = ["ticketing.telemetry"]
+disallow_untyped_decorators = false
+disallow_untyped_calls = false
+disallow_subclassing_any = false
 
 [tool.pydantic-mypy]
 init_forbid_extra = true
@@ -141,7 +148,7 @@ name = "Layers: entry points, wiring, services, adapters, core"
 type = "layers"
 layers = [
     "ticketing.db",
-    "ticketing.config",
+    "ticketing.telemetry : ticketing.config",
     "ticketing.core",
 ]
 
