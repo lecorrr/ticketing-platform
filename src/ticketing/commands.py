@@ -7,6 +7,7 @@ counts, and `ticketing health` runs every few seconds and should not load all of
 import asyncio
 import json
 import logging
+import resource
 import signal
 import socket
 import sys
@@ -31,6 +32,9 @@ log = logging.getLogger("ticketing")
 # its answer. Caddy closes the ones it has not used for two seconds (deploy/caddy/Caddyfile). So
 # none is left on which a request could still be coming when the process ends.
 LEAVING_S = 4
+
+# Twice as many as may follow seat maps (store/live.py), for the requests beside them.
+_OPEN_FILES = 10_000
 
 
 def _start(service: str, *, tracing: bool = True) -> "Container":
@@ -69,12 +73,21 @@ def _serve_metrics(container: "Container") -> None:
     start_http_server(container.settings.metrics_port, registry=container.metrics.registry)
 
 
+def _open_more_files() -> None:
+    """Every page that follows a seat map takes one, and Docker gives a container 1,024 unless the
+    program asks for more."""
+    now, most = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if now < _OPEN_FILES:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (min(_OPEN_FILES, most), most))
+
+
 def serve(*, host: str, port: int) -> None:
     import uvicorn
 
     from ticketing.api.app import create_app
 
     container = _start("api")
+    _open_more_files()
     _serve_metrics(container)
     proxies = [str(network) for network in container.settings.trusted_proxies]
 

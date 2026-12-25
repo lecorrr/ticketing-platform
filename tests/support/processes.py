@@ -30,7 +30,12 @@ def free_port() -> int:
 
 
 class Processes:
-    def __init__(self, *, database: str, services: dict[str, str]) -> None:
+    def __init__(
+        self, *, database: str, services: dict[str, str], open_files: int | None = None
+    ) -> None:
+        # In a shell of its own, so that the limit is not that of the tests.
+        limit = f"ulimit -Sn {open_files}; " if open_files else ""
+        self._shell = ["sh", "-c", f'{limit}exec "$@"', "sh"]
         self.ports = {name: free_port() for name in ("api", "simulators")}
         self.metrics: dict[str, int] = {}
         self._running: dict[str, subprocess.Popen[bytes]] = {}
@@ -65,7 +70,7 @@ class Processes:
         }
         with (self._logs / f"{name}.log").open("ab") as log:
             self._running[name] = subprocess.Popen(
-                [sys.executable, "-m", *command],
+                [*self._shell, sys.executable, "-m", *command],
                 cwd=ROOT,
                 env=environment,
                 stdout=log,
