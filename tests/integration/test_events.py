@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
 from typing import Any
 from uuid import uuid4
@@ -181,14 +182,22 @@ async def next_change(changes: asyncio.Queue[str | None]) -> dict[str, list[int]
     return read
 
 
+@asynccontextmanager
+async def listening(live: LiveMap) -> AsyncIterator[LiveMap]:
+    running = asyncio.create_task(live.run())
+    probe = uuid4()
+    async with live.follow(probe) as heard:
+        while heard.empty():
+            await live.announce(probe, taken=[1])
+            await asyncio.sleep(0.01)
+    yield live
+    running.cancel()
+
+
 @pytest.fixture
 async def _live_maps(web: Container) -> AsyncIterator[None]:
-    listening = asyncio.create_task(web.live.run())
-    # Redis does not call back when a subscription is in place.
-    while not (await web.redis.info("stats"))["pubsub_patterns"]:  # noqa: ASYNC110
-        await asyncio.sleep(0.01)
-    yield
-    listening.cancel()
+    async with listening(web.live):
+        yield
 
 
 @pytest.mark.usefixtures("_live_maps")
@@ -206,11 +215,44 @@ async def test_everybody_who_looks_sees_a_seat_go_and_come_back(
 
 
 @pytest.mark.usefixtures("_live_maps")
+async def test_what_changes_in_a_rush_goes_to_everybody_as_one_line(web: Container) -> None:
+    event = uuid4()
+    async with web.live.follow(event) as changes:
+        for place in range(1, 101):
+            await web.live.announce(event, taken=[place])
+        await web.live.announce(event, freed=[7])
+        taken: set[int] = set()
+        lines = 0
+        while taken != set(range(1, 101)) - {7}:
+            change = await next_change(changes)
+            taken = (taken | set(change["taken"])) - set(change["freed"])
+            lines += 1
+    assert lines <= 3, "thousands follow a popular event, and each line goes to every one of them"
+
+
+@pytest.mark.usefixtures("_live_maps")
+async def test_a_line_goes_to_a_few_at_a_time(web: Container) -> None:
+    """Whoever wants to buy something gets a turn in between."""
+    event = uuid4()
+    async with asyncio.timeout(10), AsyncExitStack() as pages:
+        followers = [await pages.enter_async_context(web.live.follow(event)) for _ in range(1000)]
+        await web.live.announce(event, taken=[1])
+        seen = set()
+        while 1000 not in seen:
+            await asyncio.sleep(0)
+            seen.add(sum(not follower.empty() for follower in followers))
+    assert len(seen) > 10
+
+
 async def test_a_browser_that_cannot_keep_up_is_told_to_look_again(web: Container) -> None:
     event = uuid4()
-    async with web.live.follow(event) as slow, web.live.follow(event) as quick:
+    async with (
+        listening(LiveMap(web.redis, web.metrics, together_s=0)) as live,
+        live.follow(event) as slow,
+        live.follow(event) as quick,
+    ):
         for place in range(1, 251):
-            await web.live.announce(event, taken=[place])
+            await live.announce(event, taken=[place])
             assert await next_change(quick) == {"taken": [place], "freed": []}
         assert slow.get_nowait() is None
         assert slow.qsize() == 49, "what came after the resync is still told"

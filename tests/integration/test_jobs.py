@@ -361,7 +361,7 @@ async def test_a_browser_sees_a_seat_go(
     async with client.stream("GET", f"/v1/events/{event[1]}/live") as stream:
         assert stream.headers["content-type"].startswith("text/event-stream")
         lines = stream.aiter_lines()
-        assert await anext(lines) == "retry: 3000"
+        assert (await anext(lines)).startswith("retry: ")
         await start_to_pay(client, event[1], 13, "liqpay")
         async with asyncio.timeout(5):
             told = [line async for line in _until(lines, "data:")]

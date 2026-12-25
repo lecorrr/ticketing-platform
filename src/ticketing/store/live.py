@@ -22,16 +22,28 @@ log = logging.getLogger(__name__)
 _CHANNEL = "live:"
 _BUFFER = 200
 _RECONNECT_S = 1.0
+# About 5,000 people a second, for a quarter of a processor.
+_AT_ONCE = 50
+_BETWEEN_S = 0.01
 
 
 class LiveMap:
-    """One subscription a process, however many browsers it serves."""
+    """One subscription a process, however many browsers it serves.
 
-    def __init__(self, redis: Redis, metrics: Metrics, *, max_clients: int = 3000) -> None:
+    In a rush a hundred places change every second, and thousands of people look at them. So what
+    changes within `together_s` goes to each of them as one line, and the line goes to a few at a
+    time: written to everybody at once, it would keep the buyers waiting."""
+
+    def __init__(
+        self, redis: Redis, metrics: Metrics, *, max_clients: int = 3000, together_s: float = 0.5
+    ) -> None:
         self._redis = redis
         self._metrics = metrics
         self._max_clients = max_clients
+        self._together_s = together_s
         self._followers: defaultdict[str, set[asyncio.Queue[str | None]]] = defaultdict(set)
+        # Of each event, what was not passed on yet: the place, and whether it is taken.
+        self._changed: defaultdict[str, dict[int, bool]] = defaultdict(dict)
         self._count = 0
         self._ended = False
 
@@ -41,9 +53,8 @@ class LiveMap:
         """Called after the change is committed. If Redis is down the sale goes on without it."""
         if not taken and not freed:
             return
-        message = json.dumps({"taken": list(taken), "freed": list(freed)}, separators=(",", ":"))
         try:
-            await self._redis.publish(f"{_CHANNEL}{event_id}", message)
+            await self._redis.publish(f"{_CHANNEL}{event_id}", _written(taken=taken, freed=freed))
         except RedisError as error:
             log.warning("a seat map change was not announced", extra={"problem": str(error)})
 
@@ -81,6 +92,11 @@ class LiveMap:
 
     async def run(self) -> None:
         """Pass on what the other processes announce, for as long as this process lives."""
+        async with asyncio.TaskGroup() as both:
+            both.create_task(self._hear(), name="live maps: hear")
+            both.create_task(self._tell(), name="live maps: tell")
+
+    async def _hear(self) -> None:
         while True:
             try:
                 await self._listen()
@@ -95,16 +111,41 @@ class LiveMap:
             while True:
                 message = await subscription.get_message(timeout=30)
                 if message is not None:
-                    self._pass_on(message["channel"].removeprefix(_CHANNEL), message["data"])
+                    self._collect(message["channel"].removeprefix(_CHANNEL), message["data"])
 
-    def _pass_on(self, event: str, change: str) -> None:
-        for queue in self._followers.get(event, ()):
-            _put(queue, change)
+    def _collect(self, event: str, message: str) -> None:
+        if event not in self._followers:
+            return
+        change = json.loads(message)
+        # Of a place that goes and comes back in the meantime, what happened last counts.
+        self._changed[event] |= dict.fromkeys(change["taken"], True)
+        self._changed[event] |= dict.fromkeys(change["freed"], False)
+
+    async def _tell(self) -> None:
+        while True:
+            await asyncio.sleep(self._together_s)
+            changed = dict(self._changed)
+            self._changed.clear()
+            told = 0
+            for event, places in changed.items():
+                line = _written(
+                    taken=[place for place, is_taken in places.items() if is_taken],
+                    freed=[place for place, is_taken in places.items() if not is_taken],
+                )
+                for queue in tuple(self._followers.get(event, ())):
+                    _put(queue, line)
+                    told += 1
+                    if told % _AT_ONCE == 0:
+                        await asyncio.sleep(_BETWEEN_S)
 
     def _tell_everybody_to_look_again(self) -> None:
         for followers in self._followers.values():
             for queue in followers:
                 _put(queue, None)
+
+
+def _written(*, taken: Sequence[int], freed: Sequence[int]) -> str:
+    return json.dumps({"taken": list(taken), "freed": list(freed)}, separators=(",", ":"))
 
 
 def _put(queue: asyncio.Queue[str | None], change: str | None) -> None:

@@ -3,10 +3,11 @@
 import asyncio
 from collections.abc import AsyncIterator
 from datetime import datetime
+from random import randrange
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Query, Request, Response, status
+from fastapi import APIRouter, Header, Query, Response, status
 from fastapi.responses import StreamingResponse
 
 from ticketing.api.deps import Address, Wired
@@ -153,16 +154,18 @@ def _versioned(document: Document, known: str | None, cache: str) -> Response:
 
 
 @router.get("/{event_id}/live", response_class=StreamingResponse)
-async def live(event_id: UUID, request: Request, container: Wired) -> StreamingResponse:
+async def live(event_id: UUID, container: Wired) -> StreamingResponse:
     """Server-sent events: `change` with places taken and freed, `resync` when some were lost."""
     await container.catalogue.event(event_id)
     # Looked at here as well, so that one too many gets a 503 and not a stream that ends at once.
     container.live.refuse_if_full()
 
+    # Until the browser has gone: then StreamingResponse cancels it.
     async def stream() -> AsyncIterator[str]:
         async with container.live.follow(event_id) as queue:
-            yield "retry: 3000\n\n"
-            while not await request.is_disconnected():
+            # When this process stops, everybody it serves comes back, and not in the same moment.
+            yield f"retry: {randrange(2000, 6000)}\n\n"  # noqa: S311 - no secret
+            while True:
                 try:
                     change = await asyncio.wait_for(queue.get(), timeout=_HEARTBEAT_S)
                 except TimeoutError:
