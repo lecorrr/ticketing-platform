@@ -147,6 +147,9 @@ More web processes help when the machine has processors to spare:
 docker compose up --detach --no-recreate --scale api=4
 ```
 
+Each of them lets 3,000 people have a seat map open, and each open map takes 0.12 MB in `web`. Its limit of 1 GB
+is enough for two. For four, set `mem_limit: 2g` there first.
+
 Tell Checkbox about it if you expect more than 2,500 orders an hour. Receipts would come late, tickets not.
 
 Watch the dashboard "Sale". Its first row is what buyers feel.

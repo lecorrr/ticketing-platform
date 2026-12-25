@@ -175,10 +175,10 @@ async def live(event_id: UUID, request: Request, container: Wired) -> StreamingR
                 else:
                     yield f"event: change\ndata: {change}\n\n"
 
-    # The proxy must pass each line on at once and not collect them.
-    return StreamingResponse(
-        stream(), media_type="text/event-stream", headers={"x-accel-buffering": "no"}
-    )
+    # A proxy must pass each line on at once and not collect them. Nor may it compress them: to do
+    # so it keeps more than a megabyte for each stream, and thousands are open.
+    headers = {"x-accel-buffering": "no", "cache-control": "no-store, no-transform"}
+    return StreamingResponse(stream(), media_type="text/event-stream", headers=headers)
 
 
 @router.post("/{event_id}/queue", status_code=status.HTTP_201_CREATED)

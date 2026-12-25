@@ -81,6 +81,14 @@ async def test_a_seat_that_somebody_takes_leaves_the_choice(
     await hold(page)
 
 
+async def test_the_proxy_does_not_compress_the_live_map(api: httpx.AsyncClient, event: str) -> None:
+    """It would keep more than a megabyte for every page that has a map open."""
+    as_a_browser = {"accept-encoding": "gzip, deflate, br, zstd"}
+    async with api.stream("GET", f"/v1/events/{event}/live", headers=as_a_browser) as live:
+        assert live.status_code == 200
+        assert "content-encoding" not in live.headers
+
+
 async def test_a_bank_that_does_not_answer(page: Page, event: str) -> None:
     await page.goto(f"/event.html?id={event}")
     await seat(page, 8).click()

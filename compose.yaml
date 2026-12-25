@@ -191,7 +191,9 @@ services:
       - ${LISTEN:-127.0.0.1:8080}:8080
     tmpfs: [/tmp, "/config:mode=1777"]
     volumes: [certificates:/data]
-    mem_limit: 256m
+    # An open seat map takes 0.12 MB, and each web process admits 3,000 of them (store/live.py).
+    # With more than two processes this has to grow as well.
+    mem_limit: 1g
     networks:
       outside: {ipv4_address: "${SUBNET:-172.31.250}.10"}
     healthcheck:

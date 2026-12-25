@@ -27,7 +27,7 @@ _RECONNECT_S = 1.0
 class LiveMap:
     """One subscription a process, however many browsers it serves."""
 
-    def __init__(self, redis: Redis, metrics: Metrics, *, max_clients: int = 5000) -> None:
+    def __init__(self, redis: Redis, metrics: Metrics, *, max_clients: int = 3000) -> None:
         self._redis = redis
         self._metrics = metrics
         self._max_clients = max_clients

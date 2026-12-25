@@ -115,8 +115,9 @@ provider is asked how much has gone back, and that is compared with the books fi
   pass is signed, belongs to one event and buys one order. Lua scripts in Redis do each step as a whole.
 - **Answers for everybody come from the web process's own memory**: the event for 5 seconds, what is free
   for 1 second, the plan of the hall for an hour. However many look, PostgreSQL gets one query a second.
-- **The seat map is a stream.** One Redis subscription per web process, any number of browsers behind it.
-  It is a hint; the browser looks at the whole again whenever it may have missed something.
+- **The seat map is a stream.** One Redis subscription per web process, 3,000 browsers behind it at most.
+  The proxy must not compress it, or it keeps more than a megabyte for each. It is a hint; the browser
+  looks at the whole again whenever it may have missed something.
 - **Refusing early.** A web process works on 40 requests at a time. Whoever comes on top of that is told
   at once to come back in a few seconds, first those who only look, last those who already hold places. The
   page does that by itself. Without this, everybody waited and a third of them got errors
