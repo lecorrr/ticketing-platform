@@ -122,13 +122,14 @@ warn_required_dynamic_aliases = true
 
 [tool.pytest.ini_options]
 # loadfile: with several processes, the tests of one file stay together. They share a database.
-addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra", "-m", "not browser", "--dist=loadfile"]
+addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra", "-m", "not live and not browser", "--dist=loadfile"]
 testpaths = ["tests/unit", "tests/integration"]
 pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 markers = [
+    "live: asks a provider's own test environment; needs a test account, see .env.live.example",
     "browser: drives the pages of the running demo; see `make pages`",
 ]
 filterwarnings = ["error"]

@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help env up observe down smoke pages load drill accident destroy install \
-	services services-down check lint types test format plans alerts doctor deploy rollback \
-	backup restore
+	services services-down check lint types test contract format plans alerts doctor deploy \
+	rollback backup restore
 
 -include .env
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
@@ -39,6 +39,7 @@ help:
 	@echo "  services       only what the tests need: PostgreSQL, Redis, RabbitMQ, Mailpit"
 	@echo "  check          format, lint, import rules, types, tests, coverage"
 	@echo "  format         format and auto-fix lint findings"
+	@echo "  contract       ask the real payment providers what the tests ask the simulators"
 	@echo "  plans          read the query plans on a database with 285,600 orders"
 	@echo "  alerts         test the alert rules"
 	@echo
@@ -138,6 +139,10 @@ test:
 	uv run coverage run -m pytest --numprocesses $(TEST_PROCESSES)
 	uv run coverage combine --quiet
 	uv run coverage report
+
+contract:
+	@test -f .env.live || { echo "Test accounts are needed: see .env.live.example"; exit 1; }
+	uv run --env-file .env.live pytest tests/contract -m "live or not live"
 
 format:
 	uv run ruff format .

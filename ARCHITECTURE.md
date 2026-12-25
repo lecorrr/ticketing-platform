@@ -189,7 +189,7 @@ Accepted:
   one account.
 - A visitor who gets past the waiting room and leaves keeps the slot for up to ten minutes.
 - The three simulators stand in for the real providers in every test. Where they are wrong about them,
-  the program may be too.
+  the program may be too. `make contract` asks the real ones, given test accounts.
 
 ## Decisions
 
