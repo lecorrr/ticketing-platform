@@ -1,6 +1,7 @@
 """Numbers people read out, passwords, ticket codes, waiting, trying again, receipts."""
 
 import base64
+import re
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from ticketing.core.access import Principal, Role
 from ticketing.core.ids import new_order_number, parse_order_number
 from ticketing.core.passwords import problem_with
 from ticketing.core.retry import backoff
+from ticketing.core.tickets import TicketClaim, read_code, write_code
 from ticketing.core.waiting import estimate_wait_s, poll_after_s
 from ticketing.security import totp
 
@@ -73,6 +75,35 @@ def test_length_is_enough_and_nothing_else_is_asked_for(password: str, email: st
 def test_a_name_of_four_letters_counts_as_a_name() -> None:
     assert problem_with("olha 0123456789", email="olha@example.com") is None
     assert problem_with("o l h a 012345678", email="olha@example.com") is not None
+
+
+claims = st.builds(TicketClaim, st.uuids(), st.uuids(), st.integers(0, 2**32 - 1))
+
+
+@given(claims, st.binary(min_size=64, max_size=64))
+def test_a_ticket_code_says_what_was_written_into_it(claim: TicketClaim, signature: bytes) -> None:
+    code = write_code(claim, signature)
+    assert read_code(code) == (claim, signature)
+    assert re.fullmatch(r"T1\.[A-Za-z0-9_-]+", code)
+
+
+@given(st.text())
+def test_any_other_text_is_not_a_ticket_and_does_no_harm(text: str) -> None:
+    assert read_code(text) is None
+    assert read_code(f"T1.{text}") is None
+
+
+def test_a_code_with_anything_added_is_no_ticket() -> None:
+    code = write_code(TicketClaim(uuid4(), uuid4(), 1), bytes(64))
+    assert read_code(f" {code}\n".strip()) is not None
+    assert read_code(f"{code}\n") is not None, "a scanner may add the end of the line"
+    for extra in ("!!!!", "    ", "\n", "A"):
+        assert read_code(f"{code[:20]}{extra}{code[20:]}") is None
+
+
+def test_a_signature_has_its_length() -> None:
+    with pytest.raises(ValueError, match="64 bytes"):
+        write_code(TicketClaim(uuid4(), uuid4(), 1), b"short")
 
 
 def test_a_code_counts_until_its_time_is_over_and_not_a_moment_longer() -> None:
