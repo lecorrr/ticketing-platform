@@ -261,6 +261,12 @@ class OrderService:
                 raise NotFoundError("no such event")
             return await orders.orders_page(session, event_id, before=before, how_many=how_many)
 
+    async def of_buyer(
+        self, principal: Principal, email: str, *, before: UUID | None, how_many: int
+    ) -> list[Order]:
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            return await orders.orders_of_buyer(session, email, before=before, how_many=how_many)
+
     async def own(
         self, principal: Principal, order_id: UUID
     ) -> tuple[OrderView, list[Refund], list[FiscalReceipt]]:
@@ -270,6 +276,13 @@ class OrderService:
                 await payments.refunds_of(session, order_id),
                 await receipts.of_order(session, order_id),
             )
+
+    async def id_by_number(self, principal: Principal, number: str) -> UUID:
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            order = await orders.by_number(session, number)
+        if order is None:
+            raise NotFoundError("no such order")
+        return order.id
 
     async def send_tickets_again(self, principal: Principal, order_id: UUID) -> None:
         async with self._database.as_organiser(principal.organiser_id) as session:

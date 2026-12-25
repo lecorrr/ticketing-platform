@@ -1,12 +1,15 @@
 """What holds for every route: limits on size, errors that give nothing away, and what the program
 does while something it needs is gone."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from inspect import iscoroutinefunction
 from uuid import uuid4
 
 import asyncpg
 import httpx
 import pytest
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -14,7 +17,8 @@ from sqlalchemy.exc import DBAPIError
 from tests.support.people import Organiser
 from tests.support.settings import DATABASE
 from tests.support.shows import order, put_on
-from ticketing.api.app import create_app
+from ticketing.api.app import ROUTERS, create_app
+from ticketing.api.gate import Gated
 from ticketing.container import Container
 from ticketing.core.errors import UnavailableError
 from ticketing.db.session import Database
@@ -73,6 +77,39 @@ async def test_an_unexpected_error_gives_nothing_away(
     assert "hunter2" not in answer.text
     assert answer.json()["request_id"] == answer.headers["x-request-id"]
     assert answer.headers["x-content-type-options"] == "nosniff"
+
+
+def test_no_route_does_part_of_its_work_in_a_thread() -> None:
+    """FastAPI hands whatever is written as `def` to a pool of forty threads. Under load the
+    requests then wait for a thread, and the threads for the interpreter."""
+
+    def in_a_thread(call: object) -> bool:
+        return not (iscoroutinefunction(call) or iscoroutinefunction(getattr(call, "__call__")))  # noqa: B004, B009
+
+    def calls(dependant: Dependant) -> Iterator[object]:
+        yield dependant.call
+        for one in dependant.dependencies:
+            yield from calls(one)
+
+    routes = [route for router in ROUTERS for route in router.routes]
+    assert len(routes) > 30
+    assert not {
+        call
+        for route in routes
+        if isinstance(route, APIRoute)
+        for call in calls(route.dependant)
+        if in_a_thread(call)
+    }
+
+
+def test_every_route_counts_except_those_for_machines() -> None:
+    ungated = {
+        route.path
+        for router in ROUTERS
+        for route in router.routes
+        if isinstance(route, APIRoute) and not isinstance(route, Gated)
+    }
+    assert ungated == {"/health/live", "/health/ready", "/v1/callbacks/{provider}"}
 
 
 async def test_an_outage_is_noted_in_one_line(

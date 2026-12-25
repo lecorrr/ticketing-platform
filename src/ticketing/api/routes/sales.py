@@ -11,8 +11,10 @@ from pydantic import Field
 from ticketing.api.deps import Allowed, Wired
 from ticketing.api.gate import Gated
 from ticketing.api.routes.orders import OrderAnswer, order_answer
-from ticketing.api.schemas import Answer, Body
+from ticketing.api.schemas import Answer, Body, Email
 from ticketing.core.access import Permission, Principal
+from ticketing.core.errors import NotFoundError
+from ticketing.core.ids import parse_order_number
 from ticketing.core.orders import OrderStatus
 from ticketing.db.models import Order
 
@@ -76,6 +78,14 @@ class OwnOrder(OrderAnswer):
     receipts: list[ReceiptLine]
 
 
+class OrderSearch(Body):
+    """In the body and not in the address, because addresses end up in logs."""
+
+    email: Email
+    cursor: UUID | None = None
+    limit: Annotated[int, Field(ge=1, le=100)] = 50
+
+
 class NewRefund(Body):
     # Left out, all tickets of the order that are still valid.
     places: Annotated[list[int], Field(min_length=1, max_length=20)] | None = None
@@ -128,6 +138,15 @@ async def orders(
     return _page(found, limit)
 
 
+@router.post("/orders/search")
+async def search_orders(body: OrderSearch, principal: OrderReader, container: Wired) -> OrdersPage:
+    """All orders of one buyer, for somebody on the phone who has lost the letter."""
+    found = await container.orders.of_buyer(
+        principal, body.email, before=body.cursor, how_many=body.limit
+    )
+    return _page(found, body.limit)
+
+
 def _page(found: Sequence[Order], limit: int) -> OrdersPage:
     return OrdersPage(
         items=[OrderLine.model_validate(order) for order in found],
@@ -137,6 +156,18 @@ def _page(found: Sequence[Order], limit: int) -> OrdersPage:
 
 @router.get("/orders/{order_id}")
 async def own_order(order_id: UUID, principal: OrderReader, container: Wired) -> OwnOrder:
+    return await _own_order(principal, order_id, container)
+
+
+@router.get("/orders/by-number/{number}")
+async def order_by_number(
+    number: Annotated[str, Field(max_length=20)], principal: OrderReader, container: Wired
+) -> OwnOrder:
+    """As it is read out over the phone: small letters and a missing dash are fine."""
+    parsed = parse_order_number(number)
+    if parsed is None:
+        raise NotFoundError("no such order")
+    order_id = await container.orders.id_by_number(principal, parsed)
     return await _own_order(principal, order_id, container)
 
 

@@ -4,6 +4,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
+import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from tests.integration.conftest import NewOrganiser
@@ -146,6 +147,18 @@ async def test_a_phone_can_check_codes_by_itself(
     claim, signature = read
     assert claim.event_id == show.id
     key.verify(signature, claim.to_bytes())
+
+
+async def test_the_doorkeepers_list_is_short(
+    organiser: Organiser, api: httpx.AsyncClient, clock: Clock
+) -> None:
+    show = await tonight(organiser, clock)
+    await put_on(organiser)  # in a month
+    door = await organiser.member(Role.DOOR)
+    events = (await door.get("/v1/door/events")).json()
+    assert [event["id"] for event in events] == [str(show.id)]
+    refused = await door.get(f"/v1/organiser/events/{show.id}/orders")
+    assert refused.status_code == 403
 
 
 async def test_used_tickets_of_a_cancelled_event_are_paid_back_too(

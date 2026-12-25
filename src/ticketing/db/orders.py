@@ -171,6 +171,12 @@ async def orders_page(
     return await _newest(session, Order.event_id == event_id, before, how_many)
 
 
+async def orders_of_buyer(
+    session: AsyncSession, email: str, *, before: UUID | None, how_many: int
+) -> list[Order]:
+    return await _newest(session, Order.email == email, before, how_many)
+
+
 async def _newest(
     session: AsyncSession, which: ColumnElement[bool], before: UUID | None, how_many: int
 ) -> list[Order]:
@@ -196,3 +202,7 @@ async def unsettled_of_event(
             .limit(how_many)
         )
     )
+
+
+async def by_number(session: AsyncSession, number: str) -> Order | None:
+    return await session.scalar(select(Order).where(Order.number == number))
