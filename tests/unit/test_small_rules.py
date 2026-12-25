@@ -10,9 +10,26 @@ from hypothesis import strategies as st
 
 from simulators.organiser import one_time_code
 from ticketing.core.access import Principal, Role
+from ticketing.core.ids import new_order_number, parse_order_number
 from ticketing.core.passwords import problem_with
 from ticketing.core.waiting import estimate_wait_s, poll_after_s
 from ticketing.security import totp
+
+
+def test_an_order_number_can_be_read_out_and_written_down() -> None:
+    for _ in range(200):
+        number = new_order_number()
+        assert parse_order_number(number) == number
+        assert parse_order_number(number.replace("-", " ").lower()) == number
+
+
+def test_letters_that_look_or_sound_alike_are_understood() -> None:
+    assert parse_order_number("o1il-uuab") == "0111-VVAB"
+
+
+@pytest.mark.parametrize("text", ["", "ABCD", "ABCD-EFGHJ", "ABCD-EF!H", "АБВГ-1234"])
+def test_what_is_not_an_order_number_is_nothing(text: str) -> None:
+    assert parse_order_number(text) is None
 
 
 @pytest.mark.parametrize(

@@ -6,6 +6,32 @@ from uuid import uuid4
 import pytest
 
 from ticketing.core.access import FRESH_SECOND_FACTOR, Permission, Principal, Role
+from ticketing.core.errors import ConflictError
+from ticketing.core.orders import OrderStatus, become
+
+STEPS = {
+    ("reserved", "awaiting_payment"),
+    ("reserved", "expired"),
+    ("reserved", "cancelled"),
+    ("awaiting_payment", "awaiting_payment"),  # with the other provider
+    ("awaiting_payment", "paid"),
+    ("awaiting_payment", "expired"),
+    ("awaiting_payment", "cancelled"),
+    ("expired", "paid"),  # the money came late, and the places are still free
+    ("paid", "refunded"),
+}
+
+
+@pytest.mark.parametrize(("current", "wanted"), [*product(OrderStatus, OrderStatus)])
+def test_an_order_takes_these_steps_and_no_others(
+    current: OrderStatus, wanted: OrderStatus
+) -> None:
+    if (current, wanted) in STEPS:
+        assert become(current, wanted) is wanted
+    else:
+        with pytest.raises(ConflictError, match=f"{current} cannot become {wanted}"):
+            become(current, wanted)
+
 
 MAY = {
     Role.OWNER: set(Permission),
