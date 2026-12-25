@@ -11,6 +11,7 @@ from ticketing.db.models.people import (
     Staff,
     StaffSession,
 )
+from ticketing.db.models.sales import Order, OrderItem, Ticket
 
 __all__ = [
     "AuditEntry",
@@ -18,10 +19,13 @@ __all__ = [
     "Event",
     "EventPlace",
     "Hall",
+    "Order",
+    "OrderItem",
     "Organiser",
     "RecoveryCode",
     "RefreshToken",
     "Staff",
     "StaffSession",
+    "Ticket",
     "Zone",
 ]

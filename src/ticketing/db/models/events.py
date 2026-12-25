@@ -117,4 +117,6 @@ class EventPlace(Base):
     x: Mapped[int]
     y: Mapped[int]
     status: Mapped[str] = mapped_column(server_default="free")
-    order_id: Mapped[UUID | None]
+    order_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("orders.id", name="event_places_order_id_fkey", use_alter=True)
+    )
