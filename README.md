@@ -32,21 +32,24 @@ flowchart LR
 
 ## What it can take
 
-One machine with 4 processors, which ran the crowd as well:
+One desktop with 12 cores (Ryzen 9 7900X3D), which ran the crowd as well:
 
 | | |
 |---|---|
-| 3,000 people within 30 seconds for 3,000 seats, with a waiting room | every seat taken, no error, seats held in 0.07 s (99 of 100 within 0.8 s), tickets in the mail within a minute of paying |
-| 600 people within 30 seconds, without one | no error, seats held in 0.05 s (99 of 100 within 0.4 s), tickets in the mail within 22 s |
-| 3,000 more who only look at the seat map meanwhile | a seat that goes is gone from every screen after 0.9 s (99 of 100 within 2.2 s) |
-| An event with 200 orders is cancelled | everybody has the money back after 10 s and a letter after 14 s |
+| 3,000 people within 30 seconds for 3,000 seats, with a waiting room | no error, seats held in 0.01 s (99 of 100 within 0.04 s), tickets in the mail within a second of paying |
+| 2,000 people within 30 seconds, without one | no error, seats held in 0.01 s (99 of 100 within 0.13 s), tickets in the mail within 15 s |
+| 3,000 people within 30 seconds, without one, and four web processes instead of two | no error, seats held in 0.01 s (99 of 100 within 0.08 s), tickets in the mail within 42 s |
+| 4,700 people within 30 seconds, far more than two web processes can serve | no error. They are asked to come back in a moment, and 99 of 100 have their seats after 34 s |
+| 600 who buy, and 3,000 who only look at the seat map | a seat that goes is gone from every screen after 0.6 s (99 of 100 within 1.0 s) |
+| An event with 200 orders is cancelled | everybody has the money back and a letter after 6 s |
 | Any single part killed in the middle of a sale: PostgreSQL, RabbitMQ, Redis, a worker … | everybody who paid got their tickets, 7 s after paying at the latest |
-| All parts killed in the same moment, or one that hangs for 10 s | the same, 12 s after paying at the latest |
-| A new version put into service during a sale | nobody noticed, 34 s |
-| Every ticket destroyed by one wrong statement | repaired in 16 s while the sale went on |
+| All parts killed in the same moment, or one that hangs for 10 s | the same, 11 s after paying at the latest |
+| A new version put into service during a sale, and the old one again | nobody noticed, 54 s for both |
+| Every ticket destroyed by one wrong statement | repaired in 11 s while the sale went on |
 
-[docs/load-test.md](docs/load-test.md) and [docs/drills.md](docs/drills.md) say how this was measured, and what
-went wrong before it looked like this. The 600 people on the dashboard that comes with it:
+A machine with 4 processors serves a fifth of such a crowd just as well. [docs/load-test.md](docs/load-test.md) and
+[docs/drills.md](docs/drills.md) have the numbers of both, how they were measured, and what went wrong before it
+looked like this. 600 people on the smaller one, as the dashboard that comes with it shows them:
 
 ![600 buyers in half a minute, on the dashboard "Sale"](docs/pictures/rush.png)
 
@@ -119,6 +122,7 @@ make destroy
 | `make observe`, on top of that | 0.3 GB, after a few crowds 0.8 GB | 2.2 GB |
 | `make install` and `make pages` | | 0.7 GB |
 | `make services`, for the tests | 0.4 GB | the images are the same |
+| `make stress`, with everything above | 5 GB on a machine with 16 GB, 12 GB on one with 30: half of what is free goes to the crowd | 4.2 GB in all |
 | after `make destroy` | 0 | 3 MB, and Docker's build cache until `docker builder prune` |
 
 ## More

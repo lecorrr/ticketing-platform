@@ -230,8 +230,9 @@ Accepted:
 - **Every migration leaves the version before it working.** That is what makes a deploy without a pause and a
   way back possible. [The runbook](docs/runbook.md#a-new-version) has the steps.
 - **Docker Compose on one machine.** Four processors take 20 orders a second there without anybody noticing,
-  which sells out a hall of 3,000 in under two minutes. The next steps, in this order: more web processes,
-  PostgreSQL on a machine of its own, a replica. Kubernetes when there are several machines to fill.
+  which sells out a hall of 3,000 in under two minutes; 12 cores take 100. The next steps, in this order: more
+  web processes and workers, PostgreSQL on a machine of its own, a replica. Kubernetes when there are several
+  machines to fill.
 
 ## Left out on purpose
 

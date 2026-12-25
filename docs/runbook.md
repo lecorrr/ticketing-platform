@@ -141,7 +141,8 @@ Expect more people than seats in the first minute? Give the event a waiting room
 sold 3,000 seats in a minute and a half and nobody saw an error ([load test](load-test.md)). Twice the
 processors, twice the shoppers.
 
-More web processes help when the machine has processors to spare:
+More web processes help when the machine has processors to spare. With 12 cores, two of them served 2,000 people in
+30 seconds without a waiting room, four served 3,000:
 
 ```bash
 docker compose up --detach --no-recreate --scale api=4

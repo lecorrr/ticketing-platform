@@ -9,26 +9,57 @@ and waits until the order is paid. One in twenty closes the page, one in twenty 
 Whoever is told "come back in a few seconds" does, as the page does it. Afterwards `ticketing verify` checks
 the books: in every run below no rule was broken, no seat was sold twice, and all money was accounted for.
 
-Measured on 24 December 2026 on **one machine with 4 processors and 16 GB**, which ran everything: the
-program, PostgreSQL, Redis, RabbitMQ, the simulated providers, the dashboards, and the crowd itself (k6). So
-these are numbers of a small server that is also busy with being its own crowd. As on a server, one request in
-ten was traced. The demo traces every one when `make observe` is on, and then takes twice as long.
+Measured on two machines, each of which ran everything: the program, PostgreSQL, Redis, RabbitMQ, the simulated
+providers, the dashboards, and the crowd itself (k6). So these are numbers of a server that is also busy with being
+its own crowd. As on a server, one request in ten was traced. The demo traces every one when `make observe` is on,
+and then takes twice as long.
 
-## Results
+- **The desktop**, on 25 December 2026: Ryzen 9 7900X3D with 12 cores, 30 GB of memory, Ubuntu 26.04, Docker 29.0.4.
+- **The small machine**, on 24 December 2026: 4 virtual processors, 16 GB of memory.
 
-| 30 seconds, 3,000 seats | Seats held after the press of the button | Paid order after the bank | Tickets in the mail after paying | Errors |
+## Results on the desktop
+
+`make stress` goes up in steps until a crowd has to wait longer than we promise, and then lets in half as many again.
+Unless the row says otherwise there are seats for everybody:
+
+| Crowd | Seats held after the press of the button | Tickets in the mail after paying | Told to come back | Errors |
+|---|---|---|---|---|
+| 600 in 30 s, three times | 0.01 / 0.02 s | within a second | 0 | 0 |
+| 900 in 30 s | 0.01 / 0.03 s | within a second | 0 | 0 |
+| 1,350 in 30 s | 0.01 / 0.04 s | 1 / 1 s | 0 | 0 |
+| 2,025 in 30 s | 0.01 / 0.13 s | 9 / 15 s | 0 | 0 |
+| 3,037 in 30 s | 0.13 / 14 s | 15 / 25 s | 4,047 | 0 |
+| 4,709 in 30 s | 1.0 / 34 s | 22 / 40 s | 24,640 | 0 |
+| 3,000 in 30 s, 75 of them at a time | 0.01 / 0.04 s | 0 / 1 s | 0 | 0 |
+| 600 in 30 s, and 3,000 look on | 0.01 / 0.04 s | 0 / 1 s | 0 | 0 |
+| 600 a minute, for five minutes | 0.01 / 0.02 s | within a second | 0 | 0 |
+| 2,000 in 10 s for 200 seats | 0.01 / 0.13 s | 0 / 1 s | 676 | 0 |
+| **four web processes**, 3,037 in 30 s | 0.01 / 0.08 s | 23 / 42 s | 0 | 0 |
+| four web processes, 4,555 in 30 s | 0.17 / 12 s | 55 / 93 s | 4,574 | 0 |
+
+The first number is the median, the second what 99 of 100 stayed under. "Told to come back" counts requests: the page
+sends each again by itself.
+
+- Two web processes take 67 buyers a second, four take 100. After that the letters are next: with four, tickets are
+  sold faster than the workers can draw and send them.
+- We promise the letter within a minute, for 99 of 100. Only 4,555 people at four web processes break that promise.
+- With 3,000 onlookers, a seat that went was gone from every screen after 0.6 s, for 99 of 100 after 1.0 s.
+- All of it took 11.9 GB of memory. The crowd is as large as half of the free memory allows, at 1.6 MB for a buyer.
+
+## Results on the small machine
+
+| 30 seconds, 3,000 seats | Seats held | Paid order after the bank | Tickets in the mail | Errors |
 |---|---|---|---|---|
 | **600 buyers**, five times | 44 to 73 / 259 to 386 ms | 1.0 to 1.1 / 1.2 to 1.4 s | 15 to 20 / 16 to 21 s | 0 |
 | **3,000 buyers, waiting room for 75**, twice | 65 to 72 / 596 to 794 ms | 1.1 / 1.5 to 1.7 s | 39 to 49 / 47 to 55 s | 0 |
 | 900 buyers | 0.3 / 7.3 s | 2.4 / 4.7 s | 31 / 34 s | 0; 464 requests told to come back |
 | 2,000 buyers, no waiting room | 1.0 / 21.2 s | 2.9 / 7.9 s | 72 / 77 s | 0; 15,906 requests told to come back |
 
-The first number is the median, the second what 99 of 100 stayed under. The page of the order asks every second,
-so one second is as good as "after the bank" can get here.
+The page of the order asks every second, so one second is as good as "after the bank" can get here.
 
 - 20 buyers a second are what this machine can do. Its processors are busy then, and only the letters fall
   behind: they come last on purpose, because everybody sees the tickets on the page at once. 30 are too many.
-- We promise the letter within a minute, for 99 of 100. Only the last crowd breaks that promise.
+- Only the last crowd breaks the promise of a letter within a minute.
 - With the waiting room, every seat was taken. A visitor was in line for 36 seconds (median), the last ones for
   82, and 1,425 were told that everything is gone while they were still waiting, not after paying.
 - Without it, everybody gets an answer as well, only later. That is what the waiting room is for.
@@ -38,7 +69,7 @@ so one second is as good as "after the bank" can get here.
 ## People who only look
 
 For everybody who buys there are several who only have the seat map open, and each seat that goes has to disappear
-from all their screens. 600 buyers in 30 seconds, without and with 3,000 onlookers:
+from all their screens. 600 buyers in 30 seconds on the small machine, without and with 3,000 onlookers:
 
 | | Seats held | Tickets in the mail | A seat gone from every screen |
 |---|---|---|---|
@@ -50,11 +81,9 @@ With the dashboards on the same machine as well, it was up to 0.9 / 2.2 s.
 A web process admits 3,000 maps, and an open map takes 0.12 MB of the proxy's memory. The next visitor sees the
 seats as well, and the page asks for its stream again after a few seconds.
 
-## Until the machine is full, and beyond
+## Until the small machine is full, and beyond
 
-`make stress` on the same machine, with the crowd on it too, four times. It goes up in steps until a crowd has to
-wait longer than we promise, and then lets in twice as many. Unless the row says otherwise there are seats for
-everybody:
+`make stress`, four times:
 
 | Crowd | Seats held | Tickets in the mail | Told to come back | Errors |
 |---|---|---|---|---|
@@ -77,8 +106,8 @@ page sends a request again that had no answer, and nobody had paid for nothing.
 
 ## What it found
 
-The first version answered 2,000 buyers with 3,814 errors and sold seats to 79 of them. What was in the way,
-in the order in which it showed:
+All of this showed on the small machine. The first version answered 2,000 buyers with 3,814 errors and sold seats to
+79 of them. What was in the way, in the order in which it showed:
 
 | Found | Changed | Effect |
 |---|---|---|
@@ -114,11 +143,15 @@ The crowd had its own mistakes. On a machine that is full, k6 notices late that 
 instead of 2,700. And a buyer whose bank did not answer went on waiting for tickets instead of pressing the button
 again. Now exactly as many come as were asked for, and each of them is accounted for at the end.
 
+On the desktop, 35 minutes of `make stress` and all drills found one thing more, in the demo and not in the shop. The
+mail catcher keeps the letters in memory, and it was at 92 % of its 128 MB. That is what 4,800 letters at once need;
+with 12,000 the kernel ends it. Now it may use 512 MB, and 10,000 letters fill 44 % of that.
+
 ## Query plans
 
-`make plans` fills a scratch database with 2.5 years of business (40 organisers, 1,000 events, 285,600 orders,
-570,600 tickets), asks the program what visitors, organisers and the sweeps ask all day, and has PostgreSQL say
-how it found each answer. Two questions read far too much, and migration 0007 is the answer:
+`make plans` fills a scratch database with 2.5 years of business (40 organisers, 1,000 events, 285,600 orders, 570,600
+tickets) on the small machine, asks the program what visitors, organisers and the sweeps ask all day, and has
+PostgreSQL say how it found each answer. Two questions read far too much, and migration 0007 is the answer:
 
 | Question | Before | After |
 |---|---|---|
@@ -133,5 +166,5 @@ The migration builds its indexes with `CONCURRENTLY` and was tried during a sale
 
 ## What this does not show
 
-Real providers, buyers on slow phones, a network between the parts, a machine of another size. Numbers for your
-server come from the same command on your server, with the demo's settings and before it has real customers.
+Real providers, buyers on slow phones, a network between the parts. Numbers for your server come from the same command
+on your server, with the demo's settings and before it has real customers.

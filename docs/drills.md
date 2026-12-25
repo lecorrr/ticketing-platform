@@ -6,38 +6,38 @@ Five buyers a second hold two seats each, pay, and wait for their tickets. A par
 Afterwards every buyer who paid is asked for their tickets and `ticketing verify` for the books. The pipeline runs
 it on every push.
 
-Measured on 24 December 2026, on one machine with 4 processors, at least three times, also right after a stress test
-with 26,000 tickets in the database. These are the worst numbers of all runs.
+Measured on 25 December 2026 on a desktop with 12 cores (Ryzen 9 7900X3D), after a stress test and with 54,000 tickets
+in the database. The last column has the worst of at least three runs on a machine with 4 processors.
 **Nobody who paid was left without tickets, and no rule was broken, in any of them.**
 
-| Drill | Requests that failed | Longest wait | Tickets, at the latest, after paying |
-|---|---|---|---|
-| Another version, and back again | 0, with 346 to 376 buyers | 0.2 s | 4.1 s |
-| One of two web processes dies | 0 | 1.2 s | 2.4 s |
-| The worker that settles payments dies | 0 | 0.4 s | 4.2 s |
-| The relay between database and RabbitMQ dies | 0 | 0.4 s | 3.1 s |
-| RabbitMQ dies | 0 | 0.3 s | 7.2 s |
-| Redis dies | 7: "try again", for 0.4 s | 3.1 s | 1.4 s |
-| PgBouncer dies | 8: "try again", for 0.2 s | 3.2 s | 6.1 s |
-| PostgreSQL dies | 10: "try again", for 1.8 s | 3.4 s | 4.4 s |
-| No callback comes for 15 seconds | 0 | 0.1 s | 3.1 s |
-| The proxy dies | 13: no answer, for 0.5 s | 1.4 s | 4.1 s |
-| Everything dies in the same moment | 54: no answer or "try again", for 7.5 s | 8.6 s | 9.9 s |
-| Redis stands still for 10 seconds | 67: "try again", for 8.0 s | 10.2 s | 2.3 s |
-| RabbitMQ stands still for 10 seconds | 0 | 0.1 s | 10.3 s |
-| PostgreSQL stands still for 10 seconds | 22: "try again", for 4.8 s | 11.3 s | 12.1 s |
+| Drill | Requests that failed | Longest wait | Tickets, at the latest, after paying | With 4 processors |
+|---|---|---|---|---|
+| Another version, and back again | 0, with 306 buyers | 0.1 s | 2.0 s | 4.1 s |
+| One of two web processes dies | 0 | 1.1 s | 1.2 s | 2.4 s |
+| The worker that settles payments dies | 0 | under 0.1 s | 2.0 s | 4.2 s |
+| The relay between database and RabbitMQ dies | 0 | under 0.1 s | 2.0 s | 3.1 s |
+| RabbitMQ dies | 0 | under 0.1 s | 7.1 s | 7.2 s |
+| Redis dies | 5: "try again", for 0.2 s | 3.1 s | 1.1 s | 1.4 s |
+| PgBouncer dies | 5: "try again", for 0.1 s | 3.1 s | 4.1 s | 6.1 s |
+| PostgreSQL dies | 17: "try again", for 3.0 s | 6.0 s | 5.1 s | 4.4 s |
+| No callback comes for 15 seconds | 0 | under 0.1 s | 3.0 s | 3.1 s |
+| The proxy dies | 8: no answer, for 0.3 s | 1.0 s | 2.1 s | 4.1 s |
+| Everything dies in the same moment | 14: no answer or "try again", for 0.6 s | 4.2 s | 5.4 s | 9.9 s |
+| Redis stands still for 10 seconds | 65: "try again", for 7.8 s | 10.0 s | 1.0 s | 2.3 s |
+| RabbitMQ stands still for 10 seconds | 0 | under 0.1 s | 11.1 s | 10.3 s |
+| PostgreSQL stands still for 10 seconds | 16: "try again", for 4.6 s | 11.5 s | 11.0 s | 12.1 s |
 
-A deploy took 31 to 34 seconds, and so did the way back. When the pages or the proxy change too, their port is
-closed for a moment: 6 requests within 0.3 seconds had to be sent again, which the page does by itself, and nobody
-waited longer than a second.
+A deploy and the way back took 54 seconds together, with 4 processors 31 to 34 seconds each. When the pages or the proxy
+change too, their port is closed for a moment: 6 requests within 0.3 seconds had to be sent again, which the page does
+by itself, and nobody waited longer than a second.
 
 ## The evening after the sale
 
 `make evening` sells 200 orders for each of two events. For one the doors open, and every ticket is shown at two of
-them in the same moment: of 800 scans, 400 let somebody in and 400 said "already used", at 170 to 270 scans a second
-with 29 to 45 ms for one (99 of 100 within 45 to 79 ms). The other event is cancelled: all 200 buyers had their money
-after 7 to 10 seconds and the letter after 10 to 14. Nobody got more back than they had paid, and the books are the
-same as the banks'.
+them in the same moment: of 800 scans, 400 let somebody in and 400 said "already used", at 547 scans a second with
+14 ms for one (99 of 100 within 23 ms). The other event is cancelled: all 200 buyers had their money and the letter
+after 6 seconds. With 4 processors it was 170 to 270 scans a second, and 10 to 14 seconds until the letter. Nobody got
+more back than they had paid, and the books are the same as the banks'.
 
 ## A release that cannot start
 
@@ -59,16 +59,17 @@ Then it does what [the runbook](runbook.md#restore) says, in one of two ways.
 
 | Way | Took | Nobody could buy for | Had to choose seats again | Had paid for nothing |
 |---|---|---|---|---|
-| Repair: the state before is brought back beside the running database, and the wrecked rows are copied over | 16 s | 1.7 s | 0 of 164 buyers | 0 |
-| Go back: the shop closes, and the whole database goes back to the last good second | 49 s | 28.9 s | 6 of 301 | 45, all 45 named by `reconcile` for sending back |
+| Repair: the state before is brought back beside the running database, and the wrecked rows are copied over | 11 s | 0.1 s | 0 of 138 buyers | 0 |
+| Go back: the shop closes, and the whole database goes back to the last good second | 28 s | 22.6 s | 5 of 227 | 42, all 42 named by `reconcile` for sending back |
 
-Repairing is better in every column. Going back is for a disaster that leaves nothing to repair.
+Repairing is better in every column. Going back is for a disaster that leaves nothing to repair. With 4 processors
+they took 16 and 49 seconds.
 
 ## The machine is gone
 
-From the encrypted copy alone, on an empty machine: 28 seconds until the shop answered again, with 19,141 orders
-and no rule broken. What was sold in the last one to two minutes before the fire is missing; the providers' lists
-name who paid for it.
+From the encrypted copy alone, on an empty machine with 4 processors: 28 seconds until the shop answered again, with
+19,141 orders and no rule broken. What was sold in the last one to two minutes before the fire is missing; the
+providers' lists name who paid for it.
 
 ## By hand
 
