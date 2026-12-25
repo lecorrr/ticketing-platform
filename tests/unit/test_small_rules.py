@@ -3,7 +3,7 @@
 import base64
 import re
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from hypothesis import given
@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 
 from simulators.organiser import one_time_code
 from ticketing.core.access import Principal, Role
+from ticketing.core.fiscal import Goods, NewReceipt, goods_of
 from ticketing.core.ids import new_order_number, parse_order_number
 from ticketing.core.passwords import problem_with
 from ticketing.core.retry import backoff
@@ -160,3 +161,27 @@ def test_pauses_grow_to_a_limit() -> None:
     assert backoff(10**6, first_s=2, longest_s=60, jitter=lambda: 1).total_seconds() == 30
     with pytest.raises(ValueError, match="counted from 1"):
         backoff(0, first_s=1, longest_s=1, jitter=lambda: 0)
+
+
+tickets = st.lists(
+    st.tuples(
+        st.sampled_from(["Партер", "Балкон"]), st.integers(100, 10**6), st.integers(0, 10**5)
+    ),
+    min_size=1,
+    max_size=20,
+)
+
+
+@given(tickets)
+def test_a_receipt_is_for_exactly_what_was_paid(sold: list[tuple[str, int, int]]) -> None:
+    receipt = NewReceipt(UUID(int=1), goods_of("Концерт", sold), "buyer@example.com")
+    assert receipt.total_kop == sum(price + fee for _, price, fee in sold)
+    lines = [(item.code, item.name) for item in receipt.goods]
+    assert len(set(lines)) == len(lines), "the same line twice"
+
+
+def test_equal_tickets_share_a_line_and_the_fee_is_a_service_of_its_own() -> None:
+    assert goods_of("Концерт", [("Партер", 50000, 2500)] * 2) == (
+        Goods("ticket-50000", "Квиток, Партер, Концерт", 50000, 2),
+        Goods("fee-2500", "Сервісний збір", 2500, 2),
+    )
