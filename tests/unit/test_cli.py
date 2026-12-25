@@ -74,3 +74,12 @@ def test_a_broken_rule_shows_in_the_exit_code(
     monkeypatch.setattr(commands, "verify", lambda: (3, broken))
     assert main(["verify"]) == code
     assert capsys.readouterr().out == said
+
+
+def test_a_failed_check_shows_in_the_exit_code(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    found = [("Redis", True, "8.0"), ("mail server", False, "refused")]
+    monkeypatch.setattr(commands, "doctor", lambda: found)
+    assert main(["doctor"]) == 1
+    assert "FAIL  mail server" in capsys.readouterr().out

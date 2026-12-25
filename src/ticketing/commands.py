@@ -13,14 +13,14 @@ import sys
 import tempfile
 import urllib.request
 from collections.abc import Awaitable, Callable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from os import environ
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from ticketing import __version__
-from ticketing.core.errors import ConfigError
+from ticketing.core.errors import ConfigError, ProviderBusyError
 
 if TYPE_CHECKING:
     from ticketing.container import Container
@@ -310,3 +310,112 @@ def dead_letters(*, drop: bool) -> list[str]:
         )
         for letter in read_dead_letters(app, drop=drop)
     ]
+
+
+def doctor() -> list[tuple[str, bool, str]]:
+    """Each thing the program needs, whether it is there, and what was found."""
+    from ticketing import config
+
+    settings = config.load(config.Settings)
+
+    async def look() -> list[tuple[str, bool, str]]:
+        from ticketing.container import Container
+
+        container = Container(settings)
+        try:
+            return [
+                await _look(name, check, container)
+                for name, check in {
+                    "settings": _look_at_settings,
+                    "PostgreSQL": _look_at_postgres,
+                    "Redis": _look_at_redis,
+                    "RabbitMQ": _look_at_rabbitmq,
+                    "mail server": _look_at_mail_server,
+                    "payment providers": _look_at_providers,
+                    "fiscal receipts": _look_at_registrar,
+                    "certificate": _look_at_certificate,
+                }.items()
+            ]
+        finally:
+            await container.close()
+
+    return asyncio.run(look())
+
+
+type Check = Callable[["Container"], Awaitable[str]]
+
+
+async def _look(name: str, check: Check, container: "Container") -> tuple[str, bool, str]:
+    try:
+        async with asyncio.timeout(15):
+            return name, True, await check(container)
+    except Exception as error:  # noqa: BLE001 - whatever it is, it goes on the screen
+        return name, False, str(error) or type(error).__name__
+
+
+async def _look_at_settings(container: "Container") -> str:
+    settings = container.settings
+    return f"ticketing {__version__}, {settings.environment}, {settings.public_url}"
+
+
+async def _look_at_postgres(container: "Container") -> str:
+    from sqlalchemy import text
+
+    await container.database.refuse_exempt_role()
+    async with container.database.as_nobody() as session:
+        row = (
+            await session.execute(
+                text("SELECT current_setting('server_version') AS version, current_user AS role")
+            )
+        ).one()
+    return f"{row.version}, as {row.role}"
+
+
+async def _look_at_redis(container: "Container") -> str:
+    info = await container.redis.info("server")
+    return str(info["redis_version"])
+
+
+async def _look_at_rabbitmq(container: "Container") -> str:
+    from ticketing.jobs.app import create_celery
+
+    def connect() -> str:
+        app = create_celery(_broker(container))
+        with app.connection_for_write() as connection:
+            connection.ensure_connection(max_retries=1, timeout=5)
+            about = connection.connection.server_properties
+            return str(about.get("version", "connected"))
+
+    return await asyncio.to_thread(connect)
+
+
+async def _look_at_mail_server(container: "Container") -> str:
+    return await container.mailer.greet()
+
+
+async def _look_at_providers(container: "Container") -> str:
+    """Asks each for its list of the last hour's payments, which only our own keys open."""
+    now = container.clock()
+    for provider in container.providers.values():
+        await provider.settled(now - timedelta(hours=1), now)
+    return ", ".join(container.payments.available)
+
+
+async def _look_at_registrar(container: "Container") -> str:
+    """Signs in and asks about a receipt that does not exist."""
+    name = type(container.registrar).__name__
+    try:
+        await container.registrar.report(uuid4())
+    except ProviderBusyError:
+        # After a rush `cashier` needs every request that the registrar allows.
+        return f"{name}, busy with receipts"
+    return name
+
+
+async def _look_at_certificate(container: "Container") -> str:
+    from ticketing.providers.site import certificate_ends
+
+    site = container.settings.public_url
+    if not site.startswith("https://"):
+        return f"none, {site} is not encrypted"
+    return f"{site}, good until {await certificate_ends(site):%Y-%m-%d}"

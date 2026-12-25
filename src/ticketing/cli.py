@@ -45,6 +45,7 @@ def _parser() -> argparse.ArgumentParser:
     migrate.add_argument("--to", default="head", help="a revision; the newest by default")
     health = add("health", _health, "exit with 0 if a process answers; for container checks")
     health.add_argument("url")
+    add("doctor", _doctor, "check the settings and everything the program connects to")
     organiser = add("create-organiser", _create_organiser, "add an organiser and invite its owner")
     organiser.add_argument("--name", required=True)
     organiser.add_argument("--fee-percent", type=_percent, default=5.0)
@@ -114,6 +115,13 @@ def _migrate(options: argparse.Namespace) -> int:
 
 def _health(options: argparse.Namespace) -> int:
     return 0 if commands.health(url=options.url) else 1
+
+
+def _doctor(_: argparse.Namespace) -> int:
+    findings = commands.doctor()
+    for name, good, found in findings:
+        print(f"{'ok  ' if good else 'FAIL'}  {name:<18} {found}")
+    return 0 if all(good for _, good, _ in findings) else 1
 
 
 def _create_organiser(options: argparse.Namespace) -> int:
