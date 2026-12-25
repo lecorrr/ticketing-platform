@@ -29,6 +29,19 @@ async def _sign_in(api: httpx.AsyncClient, email: str, **more: str) -> httpx.Res
     return await api.post("/v1/staff/sign-in", json={"email": email, "password": PASSWORD} | more)
 
 
+def _bearer(tokens: httpx.Response) -> dict[str, str]:
+    return {"authorization": f"Bearer {tokens.json()['access_token']}"}
+
+
+async def test_signing_out_ends_the_session(worker: Container, api: httpx.AsyncClient) -> None:
+    email = f"{uuid4().hex}@example.com"
+    await _join(worker, api, email)
+    tokens = await _sign_in(api, email)
+    assert (await api.post("/v1/staff/sign-out", headers=_bearer(tokens))).status_code == 204
+    refresh = {"refresh_token": tokens.json()["refresh_token"]}
+    assert (await api.post("/v1/staff/refresh", json=refresh)).status_code == 401
+
+
 @pytest.mark.parametrize("invitation", ["", "x", "%%%.x", "AAAA.AAAA", "a" * 43 + "." + "b" * 43])
 async def test_an_invitation_that_is_none(api: httpx.AsyncClient, invitation: str) -> None:
     answer = await api.post(
@@ -48,6 +61,19 @@ async def test_the_answer_does_not_tell_whether_an_address_has_an_account(
     unknown = await _sign_in(api, f"{uuid4().hex}@example.com")
     assert wrong.status_code == unknown.status_code == 401
     assert wrong.json()["detail"] == unknown.json()["detail"]
+
+
+async def test_a_refresh_token_works_once_and_a_copy_ends_the_session(
+    worker: Container, api: httpx.AsyncClient
+) -> None:
+    email = f"{uuid4().hex}@example.com"
+    await _join(worker, api, email)
+    first = (await _sign_in(api, email)).json()["refresh_token"]
+    second = (await api.post("/v1/staff/refresh", json={"refresh_token": first})).json()
+    copied = await api.post("/v1/staff/refresh", json={"refresh_token": first})
+    assert copied.status_code == 401
+    after = await api.post("/v1/staff/refresh", json={"refresh_token": second["refresh_token"]})
+    assert after.status_code == 401, "the session went on after its token was seen twice"
 
 
 async def test_too_many_sign_ins_are_refused_for_a_while(api: httpx.AsyncClient) -> None:

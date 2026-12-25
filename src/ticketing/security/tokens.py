@@ -140,6 +140,13 @@ def new_refresh_token(organiser_id: UUID) -> str:
     return f"{organiser_id.hex}.{_encode(secrets.token_bytes(32))}"
 
 
+def organiser_in(refresh_token: str) -> UUID:
+    try:
+        return UUID(hex=refresh_token.partition(".")[0])
+    except ValueError:
+        raise AuthenticationError("this session is over; sign in again") from None
+
+
 def hash_token(token: str) -> bytes:
     """Random tokens need no slow hash: there is nothing to guess."""
     return sha256(token.encode()).digest()

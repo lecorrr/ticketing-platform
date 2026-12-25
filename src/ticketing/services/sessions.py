@@ -23,6 +23,7 @@ from ticketing.security.tokens import (
     AccessTokens,
     hash_token,
     new_refresh_token,
+    organiser_in,
 )
 
 log = logging.getLogger(__name__)
@@ -105,6 +106,44 @@ class SessionService:
                 session, "signed_in", organiser_id=organiser_id, staff_id=staff.id, object_id=row.id
             )
             return await self._tokens_for(session, staff, row, now)
+
+    async def refresh(self, refresh_token: str) -> SignedIn:
+        now = self._clock()
+        organiser_id = organiser_in(refresh_token)
+        token_hash = hash_token(refresh_token)
+        async with self._database.as_organiser(organiser_id) as session:
+            session_id = await people.spend_refresh_token(session, token_hash, now=now)
+            if session_id is None:
+                copied = await people.session_of_token(session, token_hash)
+                if copied is not None:
+                    # Two people hold this token, and there is no telling which of them is ours.
+                    await people.end_session(session, copied, because="token_reused", now=now)
+                    await people.record(
+                        session,
+                        "refresh_token_reused",
+                        organiser_id=organiser_id,
+                        staff_id=None,
+                        object_id=copied,
+                    )
+            else:
+                row = await session.get(StaffSession, session_id, with_for_update=True)
+                staff = await people.staff_member(session, row.staff_id) if row else None
+                if (
+                    row is not None
+                    and staff is not None
+                    and row.ended_at is None
+                    and row.expires_at > now
+                    and staff.disabled_at is None
+                ):
+                    row.last_used_at = now
+                    return await self._tokens_for(session, staff, row, now)
+        raise AuthenticationError("this session is over; sign in again")
+
+    async def sign_out(self, principal: Principal) -> None:
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            await people.end_session(
+                session, principal.session_id, because="signed_out", now=self._clock()
+            )
 
     async def _spend_code(
         self, session: AsyncSession, staff: Staff, code: str, now: datetime

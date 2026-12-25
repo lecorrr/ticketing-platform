@@ -26,6 +26,10 @@ class SignIn(Body):
     code: Code | None = None
 
 
+class RefreshRequest(Body):
+    refresh_token: str = Field(max_length=200)
+
+
 class AcceptInvitation(Body):
     invitation: str = Field(max_length=300)
     password: Password
@@ -65,6 +69,17 @@ async def sign_in(body: SignIn, container: Wired, address: Address) -> Tokens:
     await container.limiter.take(limits.SIGN_IN_TO_ACCOUNT, f"{body.email}/{address}")
     done = await container.sessions.sign_in(body.email, body.password.get_secret_value(), body.code)
     return _tokens(done, container.clock())
+
+
+@router.post("/refresh")
+async def refresh(body: RefreshRequest, container: Wired, address: Address) -> Tokens:
+    await container.limiter.take(limits.SIGN_IN_FROM_ADDRESS, address)
+    return _tokens(await container.sessions.refresh(body.refresh_token), container.clock())
+
+
+@router.post("/sign-out", status_code=status.HTTP_204_NO_CONTENT)
+async def sign_out(principal: SignedInStaff, container: Wired) -> None:
+    await container.sessions.sign_out(principal)
 
 
 @router.post("/invitations/accept", status_code=status.HTTP_204_NO_CONTENT)

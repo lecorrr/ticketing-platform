@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ticketing.db.models import (
     AuditEntry,
     RecoveryCode,
+    RefreshToken,
     Staff,
+    StaffSession,
 )
 
 
@@ -29,6 +31,35 @@ async def staff_member(
     session: AsyncSession, staff_id: UUID, *, lock: bool = False
 ) -> Staff | None:
     return await session.get(Staff, staff_id, with_for_update=lock)
+
+
+async def end_session(
+    session: AsyncSession, session_id: UUID, *, because: str, now: datetime
+) -> None:
+    await session.execute(
+        update(StaffSession)
+        .where(StaffSession.id == session_id, StaffSession.ended_at.is_(None))
+        .values(ended_at=now, ended_because=because)
+    )
+
+
+async def spend_refresh_token(
+    session: AsyncSession, token_hash: bytes, *, now: datetime
+) -> UUID | None:
+    """Mark it used and return its session. Two requests with one token cannot both get here."""
+    found: UUID | None = await session.scalar(
+        update(RefreshToken)
+        .where(RefreshToken.token_hash == token_hash, RefreshToken.used_at.is_(None))
+        .values(used_at=now)
+        .returning(RefreshToken.session_id)
+    )
+    return found
+
+
+async def session_of_token(session: AsyncSession, token_hash: bytes) -> UUID | None:
+    return await session.scalar(
+        select(RefreshToken.session_id).where(RefreshToken.token_hash == token_hash)
+    )
 
 
 async def spend_recovery_code(
