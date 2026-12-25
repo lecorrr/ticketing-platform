@@ -1,6 +1,7 @@
 """What the database refuses by itself, whatever the program gets wrong."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -194,7 +195,7 @@ async def full(
     api: Any,
     worker: Container,
     all_providers: Providers,
-) -> asyncpg.Connection:
+) -> AsyncIterator[asyncpg.Connection]:
     """A database with something in every table, nearly all of it written by the program."""
     organiser = await new_organiser()
     shop = Shop(api, worker, all_providers)
@@ -221,7 +222,9 @@ async def full(
     # As scripts/backup.sh does it.
     await superuser.execute("INSERT INTO base_backups (label, size_bytes) VALUES ('full', 1)")
     await superuser.execute("INSERT INTO offsite_copy (sent_at) VALUES (now())")
-    return superuser
+    yield superuser
+    # They belong to no organiser, so other tests would find them.
+    await superuser.execute("DELETE FROM base_backups; DELETE FROM offsite_copy")
 
 
 async def refused(connection: asyncpg.Connection, statement: str) -> str:

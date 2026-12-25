@@ -3,6 +3,8 @@
 import pypdfium2
 import zxingcpp
 
+_ONLY_QR = zxingcpp.BarcodeFormats(zxingcpp.BarcodeFormat.QRCode)
+
 
 def codes_in(pdf: bytes) -> list[str]:
     """What the QR code on each page says."""
@@ -11,7 +13,8 @@ def codes_in(pdf: bytes) -> list[str]:
         found = []
         for page in document:
             image = page.render(scale=2).to_pil()
-            codes = zxingcpp.read_barcodes(image)
+            # Looking for every kind, it takes a few rows of one ticket in 500 for a barcode.
+            codes = zxingcpp.read_barcodes(image, formats=_ONLY_QR)
             assert len(codes) == 1, "a page should have one code"
             found.append(codes[0].text)
         return found
