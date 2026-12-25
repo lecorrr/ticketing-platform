@@ -314,5 +314,6 @@ class Container:
     def upkeep(self) -> Upkeep:
         return Upkeep(
             database=self.database,
+            metrics=self.metrics,
             clock=self.clock,
         )

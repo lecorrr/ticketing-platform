@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 from ticketing.db import payments, people, upkeep
 from ticketing.db.session import Database
+from ticketing.telemetry import Metrics
 
 log = logging.getLogger(__name__)
 
@@ -21,9 +22,11 @@ class Upkeep:
         self,
         *,
         database: Database,
+        metrics: Metrics,
         clock: Callable[[], datetime],
     ) -> None:
         self._database = database
+        self._metrics = metrics
         self._clock = clock
 
     async def keep_partitions(self) -> list[tuple[str, str]]:
@@ -52,3 +55,11 @@ class Upkeep:
             async with self._database.as_organiser(organiser_id) as session:
                 sessions += await people.forget_old_sessions(session, before=now - SESSIONS_KEPT)
         return callbacks, sessions
+
+    async def look_for_overdue(self) -> dict[str, int]:
+        """Work whose time came minutes ago. Something is down or stuck if there is any."""
+        async with self._database.as_nobody() as session:
+            counted = await upkeep.overdue(session)
+        for kind, count in counted.items():
+            self._metrics.overdue.labels(kind).set(count)
+        return counted

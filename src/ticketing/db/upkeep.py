@@ -26,3 +26,8 @@ async def keep_partitions(
         },
     )
     return [(row.change, row.partition) for row in rows]
+
+
+async def overdue(session: AsyncSession) -> dict[str, int]:
+    rows = await session.execute(text("SELECT kind, how_many FROM lookup.overdue()"))
+    return {row.kind: row.how_many for row in rows}

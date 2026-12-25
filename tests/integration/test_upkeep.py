@@ -10,6 +10,8 @@ import pytest
 
 from tests.support.clock import Clock
 from tests.support.people import Organiser
+from tests.support.sales import Shop
+from tests.support.shows import put_on
 from ticketing.container import Container
 from ticketing.db.outbox import Topic, announce
 
@@ -73,3 +75,34 @@ async def test_what_there_is_no_reason_to_keep_is_forgotten(
     left = await superuser.fetch("SELECT id FROM sessions WHERE id = ANY($1)", [ended, alive])
     assert [row["id"] for row in left] == [alive]
     await superuser.execute("DELETE FROM provider_events WHERE id = $1", open_still)
+
+
+async def test_work_that_nobody_does_is_counted(
+    organiser: Organiser, shop: Shop, worker: Container, superuser: asyncpg.Connection
+) -> None:
+    before = await worker.upkeep.look_for_overdue()
+    purchase = await shop.hold(await put_on(organiser), [1])
+    await superuser.execute(
+        "UPDATE orders SET created_at = now() - interval '1 hour',"
+        " hold_expires_at = now() - interval '6 minutes' WHERE id = $1",
+        purchase.id,
+    )
+    counted = await worker.upkeep.look_for_overdue()
+    assert counted["holds"] == before["holds"] + 1
+    assert worker.metrics.overdue.labels("holds")._value.get() == counted["holds"]
+
+
+async def test_books_that_do_not_add_up_are_counted(
+    organiser: Organiser, shop: Shop, worker: Container, superuser: asyncpg.Connection
+) -> None:
+    purchase = await shop.buy(await put_on(organiser), [1])
+    change = "UPDATE orders SET fee_kop = fee_kop + $2 WHERE id = $1"
+    await superuser.execute(change, purchase.id, 1)
+    _, broken = await worker.reports.verify()
+    assert [(item.organiser_id, item.examples) for item in broken] == [
+        (organiser.id, [str(purchase.id)])
+    ]
+    assert worker.metrics.registry.get_sample_value("ticketing_broken_rules") == 1
+    await superuser.execute(change, purchase.id, -1)
+    assert (await worker.reports.verify())[1] == []
+    assert worker.metrics.registry.get_sample_value("ticketing_broken_rules") == 0

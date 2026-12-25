@@ -124,6 +124,13 @@ class Metrics:
             registry=self.registry,
             multiprocess_mode="livemax",
         )
+        self.overdue = Gauge(
+            "ticketing_overdue",
+            "Work whose time came more than five minutes ago",
+            ["kind"],
+            registry=self.registry,
+            multiprocess_mode="mostrecent",
+        )
         self.differences = Gauge(
             "ticketing_reconciliation_differences",
             "Payments where our books and the provider's disagree, at the last comparison",
