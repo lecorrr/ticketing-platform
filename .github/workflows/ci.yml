@@ -44,6 +44,8 @@ jobs:
       - run: make pages
       - run: make drill
       - run: make backup
+      - run: make accident HOW=repair
+      - run: make accident HOW=go-back
       - name: Logs
         if: failure()
         run: docker compose logs --no-color --tail 300

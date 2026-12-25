@@ -48,6 +48,7 @@ make smoke     # one evening from the organiser's invitation to the door, 25 s
 make pages     # the shop's pages in a real browser, 20 s
 make load      # a crowd: BUYERS=600 WITHIN=30 SEATS=3000 WAITING_ROOM=0
 make drill     # breaks one part after another during a sale, 4 min
+make accident  # destroys every ticket and brings them back, 1 min
 make observe   # dashboards and traces beside it
 make check     # format, lint, types, tests; needs "make services" first
 ```

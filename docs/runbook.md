@@ -64,7 +64,7 @@ your own data: `scripts/restore.sh --rehearse`.
 ### A wrong statement: repair
 
 An `UPDATE` without its `WHERE`, rows deleted by mistake. The sale goes on; the state before is brought
-back beside it, and the wrecked rows are copied over.
+back beside it, and the wrecked rows are copied over. `make accident` does all of this on a demo.
 
 1. The last good second, in UTC. PostgreSQL's log, the audit log or your terminal's history has it.
 

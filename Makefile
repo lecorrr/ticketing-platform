@@ -1,6 +1,7 @@
 .DEFAULT_GOAL := help
-.PHONY: help env up observe down smoke pages load drill destroy install services \
-	services-down check lint types test format plans doctor deploy rollback backup restore
+.PHONY: help env up observe down smoke pages load drill accident destroy install \
+	services services-down check lint types test format plans doctor deploy rollback backup \
+	restore
 
 -include .env
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
@@ -17,6 +18,7 @@ BUYERS ?= 600
 WITHIN ?= 30
 SEATS ?= 3000
 WAITING_ROOM ?= 0
+HOW ?= repair
 
 help:
 	@echo "On a laptop"
@@ -27,6 +29,7 @@ help:
 	@echo "  pages          the shop's pages in a real browser (downloads one, 280 MB)"
 	@echo "  load           a crowd: BUYERS=2000 WITHIN=30 SEATS=3000 WAITING_ROOM=75"
 	@echo "  drill          break one part after another during a sale: ONLY=\"postgres redis\""
+	@echo "  accident       every ticket is voided by mistake: HOW=repair or HOW=go-back"
 	@echo "  down           stop everything; the data is kept"
 	@echo "  destroy        give back all the disk and memory this project has taken"
 	@echo
@@ -96,6 +99,9 @@ load:
 
 drill:
 	uv run python -m scripts.drill $(ONLY)
+
+accident:
+	uv run python -m scripts.accident $(HOW)
 
 destroy:
 	scripts/destroy.sh
