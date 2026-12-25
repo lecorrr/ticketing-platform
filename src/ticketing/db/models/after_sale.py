@@ -126,3 +126,12 @@ class BaseBackup(Base):
     finished_at: Mapped[datetime] = mapped_column(primary_key=True, server_default=func.now())
     label: Mapped[str]
     size_bytes: Mapped[int] = mapped_column(BigInteger)
+
+
+class OffsiteCopy(Base):
+    """One row at most. scripts/backup.sh writes it."""
+
+    __tablename__ = "offsite_copy"
+
+    only_row: Mapped[bool] = mapped_column(primary_key=True, server_default=text("true"))
+    sent_at: Mapped[datetime]

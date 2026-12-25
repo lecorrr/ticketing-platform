@@ -98,12 +98,14 @@ class Relay:
             days_left = await upkeep.partition_days_left(session, self._clock().date())
             log_archive_fails = await upkeep.log_archive_fails(session)
             backup_age_s = await upkeep.backup_age_s(session)
+            offsite_age_s = await upkeep.offsite_age_s(session)
         self._metrics.outbox_waiting.set(waiting)
         self._metrics.outbox_oldest_seconds.set(oldest_s)
         for parent, days in days_left.items():
             self._metrics.partition_days_left.labels(parent).set(days)
         self._metrics.log_archive_fails.set(log_archive_fails)
         self._metrics.backup_age_seconds.set(backup_age_s)
+        self._metrics.offsite_age_seconds.set(offsite_age_s)
 
 
 async def _to_the_end(work: Coroutine[Any, Any, None]) -> None:

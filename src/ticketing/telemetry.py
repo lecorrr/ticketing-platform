@@ -208,6 +208,12 @@ class Metrics:
             registry=self.registry,
             multiprocess_mode="mostrecent",
         )
+        self.offsite_age_seconds = Gauge(
+            "ticketing_offsite_age_seconds",
+            "Time since the backups were last sent away from this machine",
+            registry=self.registry,
+            multiprocess_mode="mostrecent",
+        )
         self.certificate_ends = Gauge(
             "ticketing_certificate_ends_timestamp_seconds",
             "When browsers stop accepting the site's certificate; 0 if they refuse it now",

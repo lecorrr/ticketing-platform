@@ -57,6 +57,14 @@ async def backup_age_s(session: AsyncSession) -> float:
     return inf if age is None else age
 
 
+async def offsite_age_s(session: AsyncSession) -> float:
+    """Since the backups were last sent away from this machine, in seconds. Infinite if never."""
+    age: float | None = await session.scalar(
+        text("SELECT extract(epoch FROM now() - sent_at)::float8 FROM offsite_copy")
+    )
+    return inf if age is None else age
+
+
 async def overdue(session: AsyncSession) -> dict[str, int]:
     rows = await session.execute(text("SELECT kind, how_many FROM lookup.overdue()"))
     return {row.kind: row.how_many for row in rows}

@@ -56,6 +56,7 @@ BROKEN = {
     "ledger_transactions_kind_known": "ledger_transactions SET kind = 'gift' WHERE kind = 'sale'",
     "ledger_transactions_refund_named": "ledger_transactions SET refund_id = NULL"
     " WHERE kind = 'refund'",
+    "offsite_copy_only_row": "offsite_copy SET only_row = false",
     "letters_kind_known": "letters SET kind = 'advert'",
     "letters_sent_when": "letters SET sent_at = now() WHERE status = 'waiting'",
     "letters_status_known": "letters SET status = 'lost', next_attempt_at = NULL"
@@ -219,6 +220,7 @@ async def full(
     await ApiOrganiser.enrol(api, invitation=invitation, email=email, password=PASSWORD)
     # As scripts/backup.sh does it.
     await superuser.execute("INSERT INTO base_backups (label, size_bytes) VALUES ('full', 1)")
+    await superuser.execute("INSERT INTO offsite_copy (sent_at) VALUES (now())")
     return superuser
 
 
@@ -381,7 +383,7 @@ async def test_every_table_with_an_organiser_shows_only_that_organisers_rows(
     unprotected = {row["relname"] for row in rows if not row["protected"]}
     # Messages name an organiser and say nothing about them. A callback is not anybody's yet, and
     # a backup is everybody's.
-    assert unprotected == {"base_backups", "outbox", "provider_events"}
+    assert unprotected == {"base_backups", "offsite_copy", "outbox", "provider_events"}
     for row in rows:
         if not row["protected"]:
             continue

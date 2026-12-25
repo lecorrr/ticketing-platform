@@ -89,6 +89,7 @@ async def test_the_relay_waits_for_rabbitmq_and_goes_on(
     assert read("ticketing_outbox_waiting") is not None
     assert read("ticketing_log_archive_fails") == 0
     assert read("ticketing_backup_age_seconds") == math.inf
+    assert read("ticketing_offsite_age_seconds") == math.inf
     assert (read("ticketing_partition_days_left", {"parent": "outbox"}) or 0) > 7
 
 
