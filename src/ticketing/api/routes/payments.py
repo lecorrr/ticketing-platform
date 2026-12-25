@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 
 from ticketing.api.deps import OrderOwner, Wired
 from ticketing.api.gate import Gated
@@ -43,3 +43,11 @@ async def start_payment(order_id: Owned, body: StartPayment, container: Wired) -
     organiser_id = await container.owners.of_order(order_id)
     form = await container.payments.start(organiser_id, order_id, body.provider)
     return PayFormAnswer.model_validate(form)
+
+
+@callbacks.post("/{provider}")
+async def callback(provider: Provider, request: Request, container: Wired) -> dict[str, str]:
+    """For the providers. Who sent it is proved by the signature over the body, so the body is
+    taken as it came and not parsed before that is checked."""
+    await container.payments.accept_callback(provider, await request.body(), request.headers)
+    return {"status": "ok"}

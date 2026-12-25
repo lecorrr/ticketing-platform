@@ -1,13 +1,35 @@
 """Statements about payments, refunds, callbacks and the ledger."""
 
+from collections.abc import Sequence
+from dataclasses import dataclass
+from hashlib import sha256
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import CursorResult, func, insert, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ticketing.core.ledger import Booking, Entry
 from ticketing.db.models import (
+    LedgerEntry,
+    LedgerTransaction,
     Payment,
+    ProviderEvent,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class Callback:
+    id: int
+    provider: str
+    body: str
+
+
+async def organiser_of_payment(session: AsyncSession, payment_id: UUID) -> UUID | None:
+    found: UUID | None = await session.scalar(
+        text("SELECT lookup.organiser_of_payment(:payment)"), {"payment": payment_id}
+    )
+    return found
 
 
 async def find(session: AsyncSession, payment_id: UUID, *, lock: bool = False) -> Payment | None:
@@ -36,3 +58,74 @@ async def remember_page(
         .execution_options(synchronize_session=False)
     )
     return changed is not None
+
+
+async def book(
+    session: AsyncSession,
+    kind: Booking,
+    entries: Sequence[Entry],
+    *,
+    payment: Payment,
+    event_id: UUID,
+    refund_id: UUID | None = None,
+) -> None:
+    """Write to the ledger. The database checks at commit that the entries add up to zero."""
+    transaction_id = await session.scalar(
+        insert(LedgerTransaction)
+        .values(
+            organiser_id=payment.organiser_id,
+            event_id=event_id,
+            kind=kind,
+            payment_id=payment.id,
+            refund_id=refund_id,
+        )
+        .returning(LedgerTransaction.id)
+    )
+    await session.execute(
+        insert(LedgerEntry),
+        [
+            {
+                "transaction_id": transaction_id,
+                "organiser_id": payment.organiser_id,
+                "account": entry.account,
+                "amount_kop": entry.amount_kop,
+            }
+            for entry in entries
+        ],
+    )
+
+
+async def keep_callback(session: AsyncSession, provider: str, body: str) -> bool:
+    """False if this very callback has come before."""
+    result = await session.execute(
+        pg_insert(ProviderEvent)
+        .values(provider=provider, body=body, body_hash=sha256(body.encode()).digest())
+        .on_conflict_do_nothing()
+        # The web processes may write callbacks and not read them.
+        .inline()
+    )
+    assert isinstance(result, CursorResult)  # noqa: S101 - an INSERT has a row count
+    return result.rowcount > 0
+
+
+async def take_callback(session: AsyncSession, *, after: int) -> Callback | None:
+    """The oldest one that nobody has handled or is handling. It is ours until the transaction
+    ends."""
+    rows = await session.execute(
+        select(ProviderEvent.id, ProviderEvent.provider, ProviderEvent.body)
+        .where(ProviderEvent.handled_at.is_(None), ProviderEvent.id > after)
+        .order_by(ProviderEvent.id)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+    row = rows.one_or_none()
+    return Callback(*row) if row else None
+
+
+async def callback_handled(session: AsyncSession, callback_id: int) -> None:
+    await session.execute(
+        update(ProviderEvent)
+        .where(ProviderEvent.id == callback_id)
+        .values(handled_at=func.now())
+        .execution_options(synchronize_session=False)
+    )

@@ -29,6 +29,7 @@ from ticketing.services.orders import OrderService
 from ticketing.services.owners import Owners
 from ticketing.services.payments import PaymentService
 from ticketing.services.sessions import SessionService
+from ticketing.services.settlement import Settlement
 from ticketing.services.waiting import WaitingService
 from ticketing.store.client import open_redis
 from ticketing.store.limits import Limiter
@@ -211,11 +212,19 @@ class Container:
         return Links(self.settings.public_url, self.order_tokens)
 
     @cached_property
+    def settlement(self) -> Settlement:
+        return Settlement(
+            database=self.database, live=self.live, metrics=self.metrics, clock=self.clock
+        )
+
+    @cached_property
     def payments(self) -> PaymentService:
         return PaymentService(
             database=self.database,
             providers=self.providers,
+            settlement=self.settlement,
             links=self.links,
+            metrics=self.metrics,
             clock=self.clock,
             callback_url=self.settings.callback_url or self.settings.public_url,
             time_to_pay=timedelta(minutes=self.settings.payment_minutes),

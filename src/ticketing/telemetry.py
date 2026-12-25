@@ -86,6 +86,24 @@ class Metrics:
             ["change"],
             registry=self.registry,
         )
+        self.payments = Counter(
+            "ticketing_payments_total",
+            "Payments that got an answer",
+            ["provider", "status"],
+            registry=self.registry,
+        )
+        self.outcomes = Counter(
+            "ticketing_payment_outcomes_total",
+            "What was done with money that arrived",
+            ["outcome"],
+            registry=self.registry,
+        )
+        self.callbacks = Counter(
+            "ticketing_callbacks_total",
+            "Callbacks from payment providers",
+            ["provider", "result"],
+            registry=self.registry,
+        )
         self.provider_seconds = Histogram(
             "ticketing_provider_request_seconds",
             "Time a provider took to answer",

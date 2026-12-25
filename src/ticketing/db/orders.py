@@ -123,3 +123,18 @@ async def payments_of(session: AsyncSession, order_id: UUID) -> list[Payment]:
             select(Payment).where(Payment.order_id == order_id).order_by(Payment.id)
         )
     )
+
+
+async def issue_tickets(session: AsyncSession, order: Order, places: Sequence[int]) -> None:
+    await session.execute(
+        insert(Ticket),
+        [
+            {
+                "organiser_id": order.organiser_id,
+                "event_id": order.event_id,
+                "order_id": order.id,
+                "place": place,
+            }
+            for place in places
+        ],
+    )

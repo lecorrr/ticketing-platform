@@ -22,6 +22,15 @@ class Shop:
         assert made.status_code == 201, made.text
         return Purchase(self, show, UUID(made.json()["id"]), made.json()["token"])
 
+    async def buy(
+        self, show: Show, places: list[int], *, provider: str = "monobank", **more: Any
+    ) -> "Purchase":
+        """Held, paid, and everything the callback leads to done."""
+        purchase = await self.hold(show, places, **more)
+        await purchase.pay(provider)
+        assert (await purchase.see())["status"] == "paid"
+        return purchase
+
 
 @dataclass
 class Purchase:
@@ -33,3 +42,23 @@ class Purchase:
     @property
     def headers(self) -> dict[str, str]:
         return {"x-order-token": self.token}
+
+    async def see(self) -> dict[str, Any]:
+        answer = await self.shop.api.get(f"/v1/orders/{self.id}", headers=self.headers)
+        assert answer.status_code == 200, answer.text
+        seen: dict[str, Any] = answer.json()
+        return seen
+
+    async def form(self, provider: str) -> dict[str, Any]:
+        answer = await self.shop.api.post(
+            f"/v1/orders/{self.id}/payments", json={"provider": provider}, headers=self.headers
+        )
+        assert answer.status_code == 201, answer.text
+        form: dict[str, Any] = answer.json()
+        return form
+
+    async def pay(self, provider: str, outcome: str = "success") -> dict[str, Any]:
+        form = await self.form(provider)
+        await self.shop.providers.pay(form, outcome)
+        await self.shop.worker.payments.handle_callbacks()
+        return form

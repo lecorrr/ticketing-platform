@@ -1,13 +1,16 @@
 """Starting payments, and finding out what became of them."""
 
+import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from uuid import UUID
 
 from ticketing.core.errors import (
+    AuthenticationError,
     ConflictError,
     InvalidRequestError,
     NotFoundError,
+    ProviderRejectedError,
 )
 from ticketing.core.orders import HOLDING, OrderStatus, become
 from ticketing.core.payments import (
@@ -16,9 +19,15 @@ from ticketing.core.payments import (
 )
 from ticketing.db import events, orders, payments
 from ticketing.db.models import Order, Payment
+from ticketing.db.outbox import Topic, announce
+from ticketing.db.payments import Callback
 from ticketing.db.session import Database
 from ticketing.providers.contract import NewPayment, PaymentProvider
 from ticketing.services.links import Links
+from ticketing.services.settlement import Settlement
+from ticketing.telemetry import Metrics
+
+log = logging.getLogger(__name__)
 
 # The provider is told to stop taking the money this long before the places are let go.
 _MARGIN = timedelta(minutes=2)
@@ -33,14 +42,18 @@ class PaymentService:
         *,
         database: Database,
         providers: Mapping[Provider, PaymentProvider],
+        settlement: Settlement,
         links: Links,
+        metrics: Metrics,
         clock: Callable[[], datetime],
         callback_url: str,
         time_to_pay: timedelta,
     ) -> None:
         self._database = database
         self._providers = providers
+        self._settlement = settlement
         self._links = links
+        self._metrics = metrics
         self._clock = clock
         self._callback_url = callback_url
         self._time_to_pay = time_to_pay
@@ -123,3 +136,52 @@ class PaymentService:
             pay_until=order.hold_expires_at - _MARGIN,
             now=now,
         )
+
+    async def accept_callback(
+        self, name: Provider, body: bytes, headers: Mapping[str, str]
+    ) -> None:
+        """Check who sent it, write it down, and say thank you. The work is done later: a provider
+        that waits too long for an answer sends the callback again."""
+        try:
+            signed_body = await self._provider(name).signed_body(body, headers)
+        except AuthenticationError:
+            self._metrics.callbacks.labels(name, "forged").inc()
+            log.warning("a callback with a wrong signature", extra={"provider": name})
+            raise
+        async with self._database.as_nobody() as session:
+            new = await payments.keep_callback(session, name, signed_body)
+            if new:
+                await announce(session, Topic.HANDLE_CALLBACKS)
+        self._metrics.callbacks.labels(name, "new" if new else "repeated").inc()
+
+    async def handle_callbacks(self) -> int:
+        """Work through what the providers have sent. A callback stays locked while it is worked
+        on, so that several workers share them out instead of waiting for each other."""
+        handled = after = 0
+        while True:
+            async with self._database.as_nobody() as session:
+                callback = await payments.take_callback(session, after=after)
+                if callback is None:
+                    return handled
+                after = callback.id
+                if await self._handle(callback):
+                    await payments.callback_handled(session, callback.id)
+                    handled += 1
+
+    async def _handle(self, callback: Callback) -> bool:
+        """In a transaction of its own. If this process dies between the two, somebody else reads
+        the callback again and finds nothing new in it."""
+        try:
+            report = self._provider(Provider(callback.provider)).read(callback.body)
+            await self._settlement.apply(report)
+        except ProviderRejectedError as error:
+            # It is signed and still no payment of ours. A person has to look; it stays readable.
+            log.error(
+                "a callback that makes no sense",
+                extra={"callback_id": callback.id, "problem": str(error)},
+            )
+        except Exception:
+            # The next sweep tries this one again. Until then it must not stop those behind it.
+            log.exception("a callback was not handled", extra={"callback_id": callback.id})
+            return False
+        return True
