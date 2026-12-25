@@ -67,8 +67,9 @@ make up
 ```
 
 `make up` prints where the shop is (http://localhost:8080), where the letters arrive (http://localhost:8025), and
-how to sign in as an organiser. Buy a ticket. The bank's page is a simulated one and lets you choose whether the
-card is declined. Then:
+how to sign in as an organiser. If one of the ports is taken on your machine, choose another in `.env`.
+
+Buy a ticket. The bank's page is a simulated one and lets you choose whether the card is declined. Then:
 
 ```bash
 make smoke     # one evening from the organiser's invitation to the door, 25 s

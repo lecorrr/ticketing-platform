@@ -4,6 +4,10 @@
 	rollback backup restore
 
 -include .env
+# Where the scripts find the demo. Its ports are in .env.
+export SHOP ?= $(or $(TICKETING_PUBLIC_URL),http://localhost:8080)
+export SIMULATORS ?= http://localhost:$(or $(SIMULATORS_PORT),8090)
+export MAILPIT ?= http://localhost:$(or $(MAILPIT_PORT),8025)
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
 # of the virtual environment's.
 unexport PYTHONPATH
@@ -78,7 +82,7 @@ up:
 		ended=$$(docker wait $$(docker compose ps --all --quiet demo)); \
 		docker compose logs --no-log-prefix demo; \
 		test "$$ended" = 0 || exit 1; \
-		echo "Letters to buyers:   http://localhost:8025"; \
+		echo "Letters to buyers:   $(MAILPIT)"; \
 	fi
 	@echo "The shop:            $(TICKETING_PUBLIC_URL)"
 
@@ -88,9 +92,9 @@ observe:
 		&& keep_setting COMPOSE_PROFILES observability \
 		&& keep_setting TICKETING_OTLP_URL http://jaeger:4318
 	@$(MAKE) --no-print-directory up
-	@echo "Dashboards:          http://localhost:3000 (admin, GRAFANA_PASSWORD from .env)"
-	@echo "Traces:              http://localhost:16686"
-	@echo "Metrics and alerts:  http://localhost:9090"
+	@echo "Dashboards:          http://localhost:$(or $(GRAFANA_PORT),3000) (admin, GRAFANA_PASSWORD from .env)"
+	@echo "Traces:              http://localhost:$(or $(JAEGER_PORT),16686)"
+	@echo "Metrics and alerts:  http://localhost:$(or $(PROMETHEUS_PORT),9090)"
 
 down:
 	docker compose --profile '*' down --remove-orphans
