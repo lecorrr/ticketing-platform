@@ -99,7 +99,7 @@ smoke:
 	uv run python -m scripts.smoke
 
 pages:
-	@test -d "$(PLAYWRIGHT_BROWSERS_PATH)" \
+	@ls "$(PLAYWRIGHT_BROWSERS_PATH)"/chromium*/INSTALLATION_COMPLETE > /dev/null 2>&1 \
 		|| uv run --group browser playwright install --only-shell chromium
 	uv run --group browser mypy tests/browser/*.py
 	uv run --group browser pytest tests/browser -m browser

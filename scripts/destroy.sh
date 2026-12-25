@@ -34,7 +34,7 @@ sed -n 's/^ *image: \([^$]*\)$/\1/p' compose.yaml compose.demo.yaml compose.test
     done
 
 rm -rf .venv .browsers .mypy_cache .ruff_cache .pytest_cache .hypothesis .import_linter_cache \
-    mutants .coverage .audit.txt
+    mutants .coverage .coverage.* .audit.txt
 find . -type d -name __pycache__ -prune -exec rm -rf {} +
 echo "Gone. What was built is still in Docker's build cache, which all your projects share."
 echo "This empties it: docker builder prune"
