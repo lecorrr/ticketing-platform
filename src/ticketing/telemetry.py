@@ -137,6 +137,13 @@ class Metrics:
             registry=self.registry,
             multiprocess_mode="mostrecent",
         )
+        self.letter_seconds = Histogram(
+            "ticketing_letter_seconds",
+            "Time from the moment a letter is asked for until the mail server has it",
+            ["kind"],
+            buckets=(1, 2, 5, 10, 30, 60, 120, 300, 900, 3600),
+            registry=self.registry,
+        )
         self.waiting = Counter(
             "ticketing_waiting_room_total",
             "Visitors of waiting rooms",

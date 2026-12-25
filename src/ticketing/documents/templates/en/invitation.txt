@@ -1,0 +1,9 @@
+{% block subject %}Invitation: {{ organiser }}{% endblock %}
+{% block text %}
+{{ name }}, you now have access to ticket sales at {{ organiser }}.
+
+Choose a password to sign in for the first time. The link works until {{ until }}.
+
+If you did not expect this letter, delete it.
+{% endblock %}
+{% block button %}Choose a password{% endblock %}

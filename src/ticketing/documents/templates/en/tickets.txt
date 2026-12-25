@@ -1,0 +1,15 @@
+{% block subject %}Your tickets: {{ title }}{% endblock %}
+{% block text %}
+Thank you, {{ name }}! Your payment has arrived, order {{ number }}.
+
+{{ title }}
+{{ when }}
+{{ where }}
+
+{% for seat in seats %}
+{{ seat }}
+{% endfor %}
+
+The tickets are attached. Show the QR code at the entrance, on your phone or on paper. Each code lets one person in once, so do not send it to anybody.
+{% endblock %}
+{% block button %}Open the order{% endblock %}

@@ -96,3 +96,8 @@ async def refund(
 async def retry_refund(refund_id: UUID, principal: Refunder, container: Wired) -> None:
     """After a refund was refused and the cause is dealt with."""
     await container.refunds.try_again(principal, refund_id)
+
+
+@router.post("/orders/{order_id}/letters", status_code=status.HTTP_202_ACCEPTED)
+async def send_tickets_again(order_id: UUID, principal: OrderReader, container: Wired) -> None:
+    await container.orders.send_tickets_again(principal, order_id)

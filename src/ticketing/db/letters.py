@@ -35,3 +35,12 @@ async def write(
         ).returning(Letter.id)
     )
     await announce(session, Topic.SEND_LETTER, organiser_id=organiser_id, object_id=letter_id)
+
+
+async def take(session: AsyncSession, letter_id: UUID, *, wait: bool = False) -> Letter | None:
+    """The letter if it still has to go out, locked. One that another worker has locked is left
+    to that worker, unless told to wait."""
+    letter: Letter | None = await session.get(
+        Letter, letter_id, with_for_update={"skip_locked": not wait}
+    )
+    return letter if letter is not None and letter.status == "waiting" else None

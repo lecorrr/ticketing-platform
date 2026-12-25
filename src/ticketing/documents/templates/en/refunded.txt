@@ -1,0 +1,19 @@
+{% block subject %}Refund of {{ amount }}, order {{ number }}{% endblock %}
+{% block text %}
+{{ name }}, we have refunded {{ amount }} for order {{ number }} ({{ title }}).
+
+The money goes back to the card you paid with. This usually takes up to three banking days.
+
+{% if reason == "late_payment" %}
+The payment arrived after the time to pay had run out, and somebody else had taken the places.
+{% elif reason == "paid_twice" %}
+This order was paid twice, so we have returned one of the payments. The tickets stay valid.
+{% elif reason == "wrong_amount" %}
+The amount of the payment was not the amount of the order.
+{% elif reason == "event_cancelled" %}
+The organiser has cancelled the event.
+{% else %}
+The refunded tickets are not valid any more.
+{% endif %}
+{% endblock %}
+{% block button %}Open the order{% endblock %}

@@ -29,7 +29,7 @@ from ticketing.core.ids import new_order_number
 from ticketing.core.money import service_fee
 from ticketing.core.orders import HOLDING, OrderStatus, become
 from ticketing.core.plan import choose_together
-from ticketing.db import orders, payments, places, receipts
+from ticketing.db import letters, orders, payments, places, receipts
 from ticketing.db.models import Event, FiscalReceipt, Order, Payment, Refund
 from ticketing.db.orders import Line
 from ticketing.db.places import PricedPlace
@@ -256,6 +256,17 @@ class OrderService:
                 await read_order(session, order_id),
                 await payments.refunds_of(session, order_id),
                 await receipts.of_order(session, order_id),
+            )
+
+    async def send_tickets_again(self, principal: Principal, order_id: UUID) -> None:
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            order = await orders.find(session, order_id)
+            if order is None:
+                raise NotFoundError("no such order")
+            if order.status != OrderStatus.PAID:
+                raise ConflictError(f"this order is {order.status}; it has no tickets to send")
+            await letters.write(
+                session, "tickets", organiser_id=principal.organiser_id, about_id=order_id
             )
 
     async def cancel(self, order_id: UUID) -> None:

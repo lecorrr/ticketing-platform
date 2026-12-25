@@ -15,3 +15,6 @@ class Links:
 
     def order(self, order_id: UUID) -> str:
         return f"{self._public_url}/order.html#{order_id}.{self._order_tokens.issue(order_id)}"
+
+    def invitation(self, token: str) -> str:
+        return f"{self._public_url}/invitation.html#{token}"

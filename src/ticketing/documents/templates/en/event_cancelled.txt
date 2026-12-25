@@ -1,0 +1,15 @@
+{% block subject %}Cancelled: {{ title }}{% endblock %}
+{% block text %}
+{{ name }}, we are sorry: the organiser has cancelled this event.
+
+{{ title }}
+{{ when }}
+{{ where }}
+
+{% if paid %}
+You get everything back, the service fee included. There is nothing you need to do. We will write again as soon as the money is on its way.
+{% else %}
+The places of order {{ number }} are not held any more. If you are paying right now, the money goes back to your card.
+{% endif %}
+{% endblock %}
+{% block button %}Open the order{% endblock %}

@@ -16,6 +16,7 @@ from ticketing.db.session import Database
 from ticketing.providers.contract import PaymentProvider
 from ticketing.providers.http import ProviderHttp
 from ticketing.providers.liqpay import LiqPay
+from ticketing.providers.mail import Mailer
 from ticketing.providers.monobank import Monobank
 from ticketing.security.keys import KeyRing
 from ticketing.security.passwords import Passwords
@@ -26,6 +27,7 @@ from ticketing.services.accounts import AccountService
 from ticketing.services.catalogue import Catalogue
 from ticketing.services.door import DoorService
 from ticketing.services.events import EventService
+from ticketing.services.letters import LetterService
 from ticketing.services.links import Links
 from ticketing.services.orders import OrderService
 from ticketing.services.owners import Owners
@@ -127,6 +129,10 @@ class Container:
             )
         monobank = config.load(config.MonobankSettings)
         return Monobank(http, token=monobank.token.get_secret_value(), base_url=monobank.base_url)
+
+    @cached_property
+    def mailer(self) -> Mailer:
+        return Mailer(self.settings.smtp_url.get_secret_value(), self.settings.mail_from)
 
     @cached_property
     def limiter(self) -> Limiter:
@@ -262,6 +268,18 @@ class Container:
     @cached_property
     def papers(self) -> Papers:
         return Papers(database=self.database, signer=self.signer, clock=self.clock)
+
+    @cached_property
+    def letters(self) -> LetterService:
+        return LetterService(
+            database=self.database,
+            mailer=self.mailer,
+            papers=self.papers,
+            links=self.links,
+            invitations=self.invitations,
+            metrics=self.metrics,
+            clock=self.clock,
+        )
 
     @cached_property
     def door(self) -> DoorService:

@@ -17,3 +17,11 @@ def codes_in(pdf: bytes) -> list[str]:
         return found
     finally:
         document.close()
+
+
+def text_of(pdf: bytes) -> str:
+    document = pypdfium2.PdfDocument(pdf)
+    try:
+        return "\n".join(page.get_textpage().get_text_bounded() for page in document)
+    finally:
+        document.close()
