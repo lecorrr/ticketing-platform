@@ -26,7 +26,7 @@ from ticketing.core.errors import (
 )
 from ticketing.core.ids import new_order_number
 from ticketing.core.money import service_fee
-from ticketing.core.orders import OrderStatus, become
+from ticketing.core.orders import HOLDING, OrderStatus, become
 from ticketing.core.plan import choose_together
 from ticketing.db import orders, places
 from ticketing.db.models import Event, Order, Payment
@@ -256,6 +256,21 @@ class OrderService:
                 return
             freed = await self._let_go(session, order, OrderStatus.CANCELLED)
         await self._live.announce(order.event_id, freed=freed)
+
+    async def expire(self, organiser_id: UUID, order_id: UUID) -> bool:
+        async with self._database.as_organiser(organiser_id) as session:
+            order = await orders.find(session, order_id, lock=True)
+            # It may have been paid since it was found.
+            if (
+                order is None
+                or OrderStatus(order.status) not in HOLDING
+                or order.hold_expires_at is None
+                or order.hold_expires_at > self._clock()
+            ):
+                return False
+            freed = await self._let_go(session, order, OrderStatus.EXPIRED)
+        await self._live.announce(order.event_id, freed=freed)
+        return True
 
     async def _let_go(self, session: AsyncSession, order: Order, status: OrderStatus) -> list[int]:
         order.status = become(OrderStatus(order.status), status)

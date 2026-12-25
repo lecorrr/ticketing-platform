@@ -123,6 +123,19 @@ async def test_a_buyer_cannot_pass_the_limit_with_many_requests_at_once(
     assert {a.json()["code"] for a in answers if a.status_code == 409} == {"buyer_limit"}
 
 
+async def test_places_come_back_when_the_time_to_pay_runs_out(
+    organiser: Organiser, api: httpx.AsyncClient, worker: Container, clock: Clock
+) -> None:
+    show = await put_on(organiser)
+    made = await order(api, show, places=[5])
+    organiser_id = organiser.id
+    assert not await worker.orders.expire(organiser_id, made.json()["id"]), "expired too early"
+    clock.forward(minutes=11)
+    assert await worker.orders.expire(organiser_id, made.json()["id"])
+    assert (await see(api, made))["status"] == "expired"
+    assert (await order(api, show, places=[5])).status_code == 201
+
+
 async def test_a_buyer_lets_places_go(organiser: Organiser, api: httpx.AsyncClient) -> None:
     show = await put_on(organiser)
     made = await order(api, show, places=[1, 2])
