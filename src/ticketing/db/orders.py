@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, insert, select, text, update
+from sqlalchemy import ColumnElement, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ticketing.db.models import (
@@ -158,6 +158,26 @@ async def void_tickets(
         .execution_options(synchronize_session=False)
     )
     return sorted(voided)
+
+
+async def orders_page(
+    session: AsyncSession,
+    event_id: UUID,
+    *,
+    before: UUID | None,
+    how_many: int,
+) -> list[Order]:
+    """The newest first. Ids are made in order of time, so they are the cursor as well."""
+    return await _newest(session, Order.event_id == event_id, before, how_many)
+
+
+async def _newest(
+    session: AsyncSession, which: ColumnElement[bool], before: UUID | None, how_many: int
+) -> list[Order]:
+    query = select(Order).where(which).order_by(Order.id.desc()).limit(how_many)
+    if before is not None:
+        query = query.where(Order.id < before)
+    return list(await session.scalars(query))
 
 
 async def unsettled_of_event(

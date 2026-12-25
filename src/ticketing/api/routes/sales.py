@@ -1,10 +1,11 @@
 """An organiser's own side: orders, refunds and figures."""
 
-from datetime import datetime
+from collections.abc import Sequence
+from datetime import date, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, status
+from fastapi import APIRouter, Depends, Header, Query, status
 from pydantic import Field
 
 from ticketing.api.deps import Allowed, Wired
@@ -12,11 +13,30 @@ from ticketing.api.gate import Gated
 from ticketing.api.routes.orders import OrderAnswer, order_answer
 from ticketing.api.schemas import Answer, Body
 from ticketing.core.access import Permission, Principal
+from ticketing.core.orders import OrderStatus
+from ticketing.db.models import Order
 
 router = APIRouter(prefix="/v1/organiser", tags=["sales"], route_class=Gated)
 
 OrderReader = Annotated[Principal, Depends(Allowed(Permission.ORDERS_READ))]
 Refunder = Annotated[Principal, Depends(Allowed(Permission.ORDERS_REFUND))]
+ReportReader = Annotated[Principal, Depends(Allowed(Permission.REPORTS_READ))]
+
+
+class OrderLine(Answer):
+    id: UUID
+    number: str
+    status: OrderStatus
+    email: str
+    buyer_name: str
+    total_kop: int
+    created_at: datetime
+    paid_at: datetime | None
+
+
+class OrdersPage(Answer):
+    items: list[OrderLine]
+    next_cursor: UUID | None
 
 
 class PaymentLine(Answer):
@@ -61,6 +81,60 @@ class NewRefund(Body):
     places: Annotated[list[int], Field(min_length=1, max_length=20)] | None = None
 
 
+class ZoneLine(Answer):
+    zone: str
+    price_kop: int
+    places: int
+    free: int
+    held: int
+    sold: int
+    blocked: int
+
+
+class DayLine(Answer):
+    day: date
+    orders: int
+    tickets: int
+    tickets_kop: int
+    fee_kop: int
+
+
+class SettlementAnswer(Answer):
+    sold_kop: int
+    refunded_kop: int
+    owed_to_organiser_kop: int
+    fees_kop: int
+    owed_to_buyers_kop: int
+
+
+class ReportAnswer(Answer):
+    zones: list[ZoneLine]
+    days: list[DayLine]
+    admitted: int
+    tickets: int
+    settlement: SettlementAnswer
+
+
+@router.get("/events/{event_id}/orders")
+async def orders(
+    event_id: UUID,
+    principal: OrderReader,
+    container: Wired,
+    cursor: UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> OrdersPage:
+    """The newest first."""
+    found = await container.orders.page(principal, event_id, before=cursor, how_many=limit)
+    return _page(found, limit)
+
+
+def _page(found: Sequence[Order], limit: int) -> OrdersPage:
+    return OrdersPage(
+        items=[OrderLine.model_validate(order) for order in found],
+        next_cursor=found[-1].id if len(found) == limit else None,
+    )
+
+
 @router.get("/orders/{order_id}")
 async def own_order(order_id: UUID, principal: OrderReader, container: Wired) -> OwnOrder:
     return await _own_order(principal, order_id, container)
@@ -101,3 +175,8 @@ async def retry_refund(refund_id: UUID, principal: Refunder, container: Wired) -
 @router.post("/orders/{order_id}/letters", status_code=status.HTTP_202_ACCEPTED)
 async def send_tickets_again(order_id: UUID, principal: OrderReader, container: Wired) -> None:
     await container.orders.send_tickets_again(principal, order_id)
+
+
+@router.get("/events/{event_id}/report")
+async def report(event_id: UUID, principal: ReportReader, container: Wired) -> ReportAnswer:
+    return ReportAnswer.model_validate(await container.reports.of_event(principal, event_id))

@@ -1,9 +1,77 @@
 """Statements that count: sales, what is owed, and what must never be true."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date
+from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+
+@dataclass(frozen=True, slots=True)
+class ZoneSales:
+    zone: str
+    price_kop: int
+    places: int
+    free: int
+    held: int
+    sold: int
+    blocked: int
+
+
+@dataclass(frozen=True, slots=True)
+class DaySales:
+    day: date
+    orders: int
+    tickets: int
+    tickets_kop: int
+    fee_kop: int
+
+
+_ZONES = text("""
+    SELECT z.name, z.price_kop, count(*) AS places,
+           count(*) FILTER (WHERE p.status = 'free') AS free,
+           count(*) FILTER (WHERE p.status = 'held') AS held,
+           count(*) FILTER (WHERE p.status = 'sold') AS sold,
+           count(*) FILTER (WHERE p.status = 'blocked') AS blocked
+    FROM zones z JOIN event_places p ON p.zone_id = z.id
+    WHERE z.event_id = :event
+    GROUP BY z.id, z.name, z.price_kop, z.position
+    ORDER BY z.position
+""")
+
+_DAYS = text("""
+    SELECT (o.paid_at AT TIME ZONE 'Europe/Kyiv')::date AS day,
+           count(DISTINCT o.id) AS orders, count(*) AS tickets,
+           sum(i.price_kop)::bigint AS tickets_kop, sum(i.fee_kop)::bigint AS fee_kop
+    FROM orders o JOIN order_items i ON i.order_id = o.id
+    WHERE o.event_id = :event AND o.status IN ('paid', 'refunded')
+    GROUP BY 1 ORDER BY 1
+""")
+
+_ACCOUNTS = text("""
+    SELECT t.kind, e.account, sum(e.amount_kop)::bigint AS amount_kop
+    FROM ledger_transactions t JOIN ledger_entries e ON e.transaction_id = t.id
+    WHERE t.event_id = :event
+    GROUP BY t.kind, e.account
+""")
+
+
+async def by_zone(session: AsyncSession, event_id: UUID) -> list[ZoneSales]:
+    return [ZoneSales(*row) for row in await session.execute(_ZONES, {"event": event_id})]
+
+
+async def by_day(session: AsyncSession, event_id: UUID) -> list[DaySales]:
+    """By the day in Kyiv they were paid on. Refunds are not taken off; the ledger has those."""
+    return [DaySales(*row) for row in await session.execute(_DAYS, {"event": event_id})]
+
+
+async def by_account(session: AsyncSession, event_id: UUID) -> dict[tuple[str, str], int]:
+    """(kind of booking, account) to the sum of what was booked."""
+    rows = await session.execute(_ACCOUNTS, {"event": event_id})
+    return {(row.kind, row.account): row.amount_kop for row in rows}
+
 
 # Each finds rows that must not exist. The column "what" names one, so somebody can look at it.
 BROKEN: Mapping[str, str] = {

@@ -162,3 +162,30 @@ async def test_used_tickets_of_a_cancelled_event_are_paid_back_too(
     seen = await purchase.own()
     assert seen["status"] == "refunded"
     assert seen["refunds"][0]["tickets_kop"] + seen["refunds"][0]["fee_kop"] == 105000
+
+
+async def test_an_organisers_figures(organiser: Organiser, shop: Shop, clock: Clock) -> None:
+    show = await tonight(organiser, clock)
+    purchase = await shop.buy(show, [1, 2])
+    await shop.buy(show, [3])
+    await shop.hold(show, [4])
+    await purchase.refund([1])
+    refund = (await purchase.own())["refunds"][0]
+    await shop.worker.refunds.send(organiser.id, refund["id"])
+    codes = await codes_of(shop, purchase)
+    await scan(await organiser.member(Role.DOOR), show, codes[0])
+    answer = await organiser.owner.get(f"/v1/organiser/events/{show.id}/report")
+    assert answer.status_code == 200, answer.text
+    report = answer.json()
+    seated, standing = report["zones"]
+    assert (seated["free"], seated["held"], seated["sold"]) == (27, 1, 2)
+    assert (standing["places"], standing["free"]) == (50, 50)
+    assert [(day["orders"], day["tickets"]) for day in report["days"]] == [(2, 3)]
+    assert (report["admitted"], report["tickets"]) == (1, 2)
+    assert report["settlement"] == {
+        "sold_kop": 150000,
+        "refunded_kop": 50000,
+        "owed_to_organiser_kop": 100000,
+        "fees_kop": 5000,
+        "owed_to_buyers_kop": 0,
+    }

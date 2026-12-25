@@ -248,6 +248,19 @@ class OrderService:
         async with self._database.as_organiser(organiser_id) as session:
             return await read_order(session, order_id)
 
+    async def page(
+        self,
+        principal: Principal,
+        event_id: UUID,
+        *,
+        before: UUID | None,
+        how_many: int,
+    ) -> list[Order]:
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            if await session.get(Event, event_id) is None:
+                raise NotFoundError("no such event")
+            return await orders.orders_page(session, event_id, before=before, how_many=how_many)
+
     async def own(
         self, principal: Principal, order_id: UUID
     ) -> tuple[OrderView, list[Refund], list[FiscalReceipt]]:
