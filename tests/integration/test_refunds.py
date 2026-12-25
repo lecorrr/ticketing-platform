@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
+from sqlalchemy import text
 
 from tests.support.clock import Clock
 from tests.support.people import Organiser
@@ -13,9 +14,14 @@ from tests.support.shows import order, put_on
 from tests.support.simulators import Providers
 from ticketing.container import Container
 from ticketing.core.access import Role
+from ticketing.db import orders, payments
 from ticketing.services.reconcile import Kind
 
 BOTH = pytest.mark.parametrize("provider", ["liqpay", "monobank"])
+_SOMEBODY_WAITS = text("""
+    SELECT count(*) FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event_type = 'Lock'
+""")
 
 
 @pytest.fixture(autouse=True)
@@ -113,6 +119,23 @@ async def test_a_refund_that_never_arrived_is_sent_again(
     own = await purchase.own()
     assert own["refunds"][0]["status"] == "succeeded"
     assert given_back(shop.providers, purchase, own["payments"][0]) == 52500
+
+
+async def test_a_refund_ends_while_a_callback_for_the_same_payment_is_worked_on(
+    organiser: Organiser, shop: Shop
+) -> None:
+    """Both lock the order and the payment. If not in the same order, each waits for the other."""
+    purchase = await shop.buy(await put_on(organiser), [1, 2])
+    await purchase.refund()
+    payment_id = UUID((await purchase.own())["payments"][0]["id"])
+    async with shop.worker.database.as_organiser(organiser.id) as callback:
+        await orders.find(callback, purchase.id, lock=True)
+        sending = asyncio.create_task(send(shop, organiser, purchase))
+        while not await callback.scalar(_SOMEBODY_WAITS):  # noqa: ASYNC110 - it tells nobody
+            await asyncio.sleep(0.01)
+        await payments.find(callback, payment_id, lock=True)
+    await sending
+    assert (await purchase.own())["refunds"][0]["status"] == "succeeded"
 
 
 @BOTH

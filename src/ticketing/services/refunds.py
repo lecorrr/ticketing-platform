@@ -235,13 +235,18 @@ class RefundService:
         self, organiser_id: UUID, refund_id: UUID, status: RefundStatus, failure: str | None
     ) -> None:
         async with self._database.as_organiser(organiser_id) as session:
-            refund = await payments.find_refund(session, refund_id, lock=True)
-            if refund is None or RefundStatus(refund.status) not in _OPEN:
+            found = await payments.find_refund(session, refund_id)
+            if found is None:
                 return
-            payment = await payments.find(session, refund.payment_id)
-            order = await orders.find(session, refund.order_id)
-            if payment is None or order is None:
+            # The order first, as everywhere. What is written below points to the order and to the
+            # payment and so locks them too, but later than whoever needs them for something else.
+            order = await orders.find(session, found.order_id, lock=True)
+            payment = await payments.find(session, found.payment_id, lock=True)
+            refund = await payments.find_refund(session, refund_id, lock=True)
+            if order is None or payment is None or refund is None:
                 raise RuntimeError(f"refund {refund_id} has lost its payment")
+            if RefundStatus(refund.status) not in _OPEN:
+                return
             refund.status = status
             refund.failure = failure
             refund.next_attempt_at = None

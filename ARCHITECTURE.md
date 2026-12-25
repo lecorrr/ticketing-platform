@@ -72,9 +72,9 @@ that is not ours), `scripts` (operation, load, drills), `perf` (a database with 
    somebody else's server thinks.
 3. **Callback.** The API checks the signature, stores the signed message, writes a line into the outbox and
    answers 200. It does nothing else, so it cannot be slow or half done.
-4. **Settle.** A worker locks the order, then the payment, then the places, always in this order. In one
-   transaction the places become sold, the tickets exist, the money is booked, and a letter and a receipt
-   are due.
+4. **Settle.** A worker locks the order, then the payment, then the places, always in this order, and so
+   does whatever gives money back. In one transaction the places become sold, the tickets exist, the money
+   is booked, and a letter and a receipt are due.
 5. **After that** the relay tells RabbitMQ, the courier mails the tickets, the cashier registers the
    receipt.
 
