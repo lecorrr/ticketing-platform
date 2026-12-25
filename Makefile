@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help env up observe down smoke pages load drill accident destroy install \
-	services services-down check lint types test format plans doctor deploy rollback backup \
-	restore
+	services services-down check lint types test format plans alerts doctor deploy rollback \
+	backup restore
 
 -include .env
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
@@ -13,6 +13,7 @@ export PLAYWRIGHT_BROWSERS_PATH ?= $(CURDIR)/.browsers
 TEST_COMPOSE := docker compose --file compose.test.yaml
 TEST_PROCESSES ?= 4
 SHELLCHECK := uvx --quiet --from shellcheck-py==0.11.0.1 shellcheck
+PROMETHEUS = $(shell sed -n 's/^ *image: \(prom\/prometheus:.*\)$$/\1/p' compose.yaml)
 
 BUYERS ?= 600
 WITHIN ?= 30
@@ -39,6 +40,7 @@ help:
 	@echo "  check          format, lint, import rules, types, tests, coverage"
 	@echo "  format         format and auto-fix lint findings"
 	@echo "  plans          read the query plans on a database with 285,600 orders"
+	@echo "  alerts         test the alert rules"
 	@echo
 	@echo "On a server (docs/runbook.md)"
 	@echo "  doctor         check the settings and everything the program connects to"
@@ -142,6 +144,10 @@ format:
 
 plans:
 	uv run python -m scripts.plans
+
+alerts:
+	docker run --rm --network none --volume "$(CURDIR)/deploy/observability:/rules:ro" \
+		--workdir /rules --entrypoint promtool $(PROMETHEUS) test rules alerts.test.yml
 
 # --- on a server ---------------------------------------------------------------------------------
 

@@ -4,7 +4,9 @@ For whoever keeps the shop open. Commands are typed in the project's folder on t
 `make help` lists the short ones, and `docker compose run --rm tool --help` those of the program.
 
 - [A new version](#a-new-version)
+- [Alerts](#alerts)
 - [Restore](#restore)
+- [What takes up space](#what-takes-up-space)
 
 ## A new version
 
@@ -53,6 +55,78 @@ docker compose restart pgbouncer
 **The images of others** (PostgreSQL, Redis, Caddy …) are named in `compose.yaml` with their versions.
 After a change there, `docker compose up --detach --wait` replaces those that differ. A new major version
 of PostgreSQL does not read the old files; that is a project of its own.
+
+## Alerts
+
+They come by mail to `ALERT_TO`, and each says what to do first. `page` means now, also at night;
+`ticket` means today.
+
+| Alert | What it means | What to do |
+|---|---|---|
+| `BuyingFails` | More than 1.4 % of requests for places and payments fail or take over a second | [below](#buyingfails) |
+| `TicketsComeLate` | Tickets are mailed later than a minute after they are asked for | `docker compose logs courier`: does the mail server refuse, or is it slow? After a crowd the letters stand in line and go out by themselves. Buyers can open their tickets from the page of the order meanwhile |
+| `ProcessDown` | A process does not answer | `docker compose ps --all`, then its logs. A wrong setting stops a process with a message that names it |
+| `HoldsDoNotEnd` | Nobody looks for expired holds, so unpaid places stay taken | One of `scheduler`, `rabbitmq`, `worker` is stuck: `docker compose logs`, then `docker compose restart` that one |
+| `MessagesWait` | Work waits for RabbitMQ | `docker compose ps rabbitmq relay`. Nothing is lost |
+| `WorkOverdue` | Payments, refunds or letters are more than five minutes late | `docker compose logs worker courier`. Usually a provider that does not answer |
+| `ReceiptsWait` | Fiscal receipts wait for more than an hour | After a big sale that is arithmetic: 45 a minute. Otherwise `docker compose logs cashier`. Receipts that Checkbox has refused: put right why, then `docker compose run --rm tool retry-receipts --organiser …` |
+| `TasksFail` | A job ended in an error nobody foresaw: a bug | The log has it with the ids. The job is tried again by itself |
+| `DeadLetters` | A message killed five workers one after another | [below](#deadletters) |
+| `ProviderHeldBack` | LiqPay, monobank or Checkbox keeps failing | Their status page. Buyers are offered the other bank. If it lasts, take it out of `TICKETING_PAYMENT_PROVIDERS` and `docker compose up --detach --wait` |
+| `RefundRefused` | A buyer waits for money | The order's page has the reason, often too little on the merchant account. Then `POST /v1/organiser/refunds/{id}/retry` |
+| `BooksDiffer` | Our books and a provider's list disagree | [below](#booksdiffer) |
+| `RulesBroken` | A seat sold twice, money without a trace: what must never be | [below](#rulesbroken) |
+| `LogNotKept` | PostgreSQL cannot copy its log away; a restore would miss everything from now on | `docker compose logs postgres`. Usually the disk is full |
+| `NoFreshBackup` | No backup for 26 hours | `make backup`, then `systemctl status ticketing-backup` |
+| `CopyNotSentAway` | The backups are on this machine only | `scripts/backup.sh --send` says what is wrong |
+| `CertificateRunsOut` | Browsers refuse the certificate, or will within ten days | `make doctor`, then `docker compose logs web`. The name points elsewhere, or port 80 cannot be reached |
+| `PartitionsRunOut` | In five days there is no table for new rows, and sales stop | `docker compose run --rm tool partitions` says what is in the way |
+| `DiskFillsUp` | Less than 5 GB are left | [What takes up space](#what-takes-up-space) |
+
+### BuyingFails
+
+1. Did it begin with a deploy? `make rollback` first, and look for the cause afterwards.
+2. The dashboard "Sale", row "Buying": which route, and are they errors or slow answers?
+3. Many 503 with the code `busy`: more people than this machine can serve. More web processes, if the
+   processors are not all busy; and a waiting room for the next sale.
+4. Errors: `docker compose logs api | grep '"level": "error"'`. Every line has a `request_id`; the same
+   one is in the answer the buyer got, and in the trace.
+5. Slow: Jaeger, service `api`, the slowest traces. PostgreSQL writes statements that take longer than
+   half a second into its log.
+
+### DeadLetters
+
+```bash
+docker compose run --rm tool dead-letters
+```
+
+It shows the job and the ids it was given. The work itself is not lost, because the database says that
+it is still due, and a sweep asks for it again. If that kills the next worker too, the ids tell which
+row does it. Afterwards, `--drop` deletes the messages that were shown.
+
+### BooksDiffer
+
+```bash
+docker compose run --rm tool reconcile --since 2026-12-24
+```
+
+| `kind` | What happened | What to do |
+|---|---|---|
+| `missed` | Somebody paid, and every message about it was lost | Nothing: finding it settles it, with tickets or a refund |
+| `unknown_here` | The provider has a payment whose order does not exist | After a restore to an earlier moment that is expected: send the money back in the provider's cabinet. Otherwise somebody uses the same merchant account |
+| `unknown_there` | We think it was paid, and the provider has never heard of it | Look at the event's sales and at who had access. This should be impossible |
+| `other_amount` | The sums differ | The provider's cabinet has the history |
+| `other_refund` | Money went back past the program | Somebody did it by hand in the cabinet. Refund the order here as well, so that the places are free again |
+
+### RulesBroken
+
+```bash
+docker compose run --rm tool verify
+```
+
+Prints the rule and five examples of rows that break it. Do not correct them by hand before the cause is
+known: `audit_log` says who did what, and `provider_events` what the providers said. If a statement typed
+by hand did it, see [Repair](#a-wrong-statement-repair).
 
 ## Restore
 
@@ -157,3 +231,17 @@ scripts/restore.sh
 
 It prints the command that puts the database to use. After that everything starts, and the domain name
 has to point to the new machine.
+
+## What takes up space
+
+```bash
+docker system df --verbose
+```
+
+- **Backups**: seven full copies and the log between them, in the volume `ticketing_backups`.
+- **Old databases** after a restore: `docker volume ls --filter name=ticketing_database`. The one in use is
+  `DATABASE_VOLUME` in `.env`, or `ticketing_database` if there is no such line. Another one can go when
+  nobody misses anything in the new one: `docker volume rm …`.
+- **Old versions**: `docker image ls "ticketing-*"`. Keep `TAG` and `PREVIOUS_TAG` of `.env`.
+- **Metrics** stop at 5 GB or 35 days, logs at 30 MB per container, by themselves.
+- **The build cache**, if images are built here: `docker builder prune`.

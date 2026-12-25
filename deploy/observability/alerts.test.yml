@@ -1,0 +1,212 @@
+# `make alerts`. First a system that is well: no alert at all. Then the same system with one thing
+# wrong at a time: that alert fires, and no other.
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: everything is well
+    interval: 1m
+    input_series:
+      - &api {series: 'up{job="ticketing", process="api"}', values: "1x90"}
+      - &worker {series: 'up{job="ticketing", process="worker"}', values: "1x90"}
+      - &courier {series: 'up{job="ticketing", process="courier"}', values: "1x90"}
+      - &cashier {series: 'up{job="ticketing", process="cashier"}', values: "1x90"}
+      - &relay {series: 'up{job="ticketing", process="relay"}', values: "1x90"}
+      - &scheduler {series: 'up{job="ticketing", process="scheduler"}', values: "1x90"}
+      - &fast {series: 'ticketing_http_request_seconds_bucket{method="POST", route="/v1/events/{event_id}/orders", status="201", le="1.0"}', values: "0+600x90"}
+      - &all {series: 'ticketing_http_request_seconds_count{method="POST", route="/v1/events/{event_id}/orders", status="201"}', values: "0+600x90"}
+      - &soon {series: 'ticketing_letter_seconds_bucket{kind="tickets", le="60.0"}', values: "0+60x90"}
+      - &letters {series: 'ticketing_letter_seconds_count{kind="tickets"}', values: "0+60x90"}
+      - &sweeps {series: 'ticketing_tasks_total{task="holds.expire", result="done"}', values: "0+12x90"}
+      - &tasks {series: 'ticketing_tasks_total{task="settle", result="failed"}', values: "0x90"}
+      - &outbox {series: "ticketing_outbox_oldest_seconds", values: "0x90"}
+      - &overdue {series: 'ticketing_overdue{kind="holds"}', values: "0x90"}
+      - &dead {series: 'rabbitmq_detailed_queue_messages{queue="dead"}', values: "0x90"}
+      - &circuit {series: 'ticketing_provider_circuit_open{provider="liqpay"}', values: "0x90"}
+      - &refunds {series: 'ticketing_refunds_total{provider="liqpay", status="failed"}', values: "0x90"}
+      - &books {series: 'ticketing_reconciliation_differences{provider="liqpay"}', values: "0x90"}
+      - &rules {series: "ticketing_broken_rules", values: "0x90"}
+      - &log {series: "ticketing_log_archive_fails", values: "0x90"}
+      - &backup {series: "ticketing_backup_age_seconds", values: "0+60x90"}
+      - &offsite {series: "ticketing_offsite_age_seconds", values: "60x90"}
+      - &partitions {series: 'ticketing_partition_days_left{parent="outbox"}', values: "14x90"}
+      - &disk {series: "rabbitmq_disk_space_available_bytes", values: "50000000000x90"}
+    promql_expr_test:
+      - {expr: &firing 'count by (alertname) (ALERTS{alertstate="firing"})', eval_time: 80m, exp_samples: []}
+
+  - name: 2 % of the orders end in an error
+    interval: 1m
+    input_series:
+      - {series: 'ticketing_http_request_seconds_count{method="POST", route="/v1/events/{event_id}/orders", status="500"}', values: "0+12x90"}
+      - {series: 'ticketing_http_request_seconds_bucket{method="POST", route="/v1/events/{event_id}/orders", status="201", le="1.0"}', values: "0+588x90"}
+      - {series: 'ticketing_http_request_seconds_count{method="POST", route="/v1/events/{event_id}/orders", status="201"}', values: "0+588x90"}
+      - *api
+      - *worker
+      - *courier
+      - *cashier
+      - *relay
+      - *scheduler
+      - *sweeps
+    promql_expr_test:
+      - {expr: *firing, eval_time: 80m, exp_samples: [{labels: '{alertname="BuyingFails"}', value: 1}]}
+
+  - name: every tenth payment takes longer than a second
+    interval: 1m
+    input_series:
+      - {series: 'ticketing_http_request_seconds_bucket{method="POST", route="/v1/orders/{order_id}/payments", status="201", le="1.0"}', values: "0+54x90"}
+      - {series: 'ticketing_http_request_seconds_count{method="POST", route="/v1/orders/{order_id}/payments", status="201"}', values: "0+60x90"}
+      - *api
+      - *worker
+      - *courier
+      - *cashier
+      - *relay
+      - *scheduler
+      - *sweeps
+    promql_expr_test:
+      - {expr: *firing, eval_time: 80m, exp_samples: [{labels: '{alertname="BuyingFails"}', value: 1}]}
+
+  - name: an hour ago it was bad, and it is over
+    interval: 1m
+    input_series:
+      - {series: 'ticketing_http_request_seconds_bucket{method="POST", route="/v1/events/{event_id}/orders", status="201", le="1.0"}', values: "0+300x40 12000+600x50"}
+      - *all
+      - *api
+      - *worker
+      - *courier
+      - *cashier
+      - *relay
+      - *scheduler
+      - *sweeps
+    promql_expr_test:
+      - {expr: *firing, eval_time: 30m, exp_samples: [{labels: '{alertname="BuyingFails"}', value: 1}]}
+      - {expr: *firing, eval_time: 80m, exp_samples: []}
+
+  - name: the mail server is slow
+    interval: 1m
+    input_series:
+      - {series: 'ticketing_letter_seconds_bucket{kind="tickets", le="60.0"}', values: "0+30x90"}
+      - *letters
+      - *api
+      - *worker
+      - *courier
+      - *cashier
+      - *relay
+      - *scheduler
+      - *sweeps
+    promql_expr_test:
+      - {expr: *firing, eval_time: 80m, exp_samples: [{labels: '{alertname="TicketsComeLate"}', value: 1}]}
+
+  - name: the relay does not answer, and no courier was started
+    interval: 1m
+    input_series:
+      - {series: 'up{job="ticketing", process="relay"}', values: "0x90"}
+      - *api
+      - *worker
+      - *cashier
+      - *scheduler
+      - *sweeps
+    promql_expr_test:
+      - {expr: *firing, eval_time: 80m, exp_samples: [{labels: '{alertname="ProcessDown"}', value: 2}]}
+
+  - name: the scheduler stands still after forty minutes
+    interval: 1m
+    input_series:
+      - {series: 'ticketing_tasks_total{task="holds.expire", result="done"}', values: "0+12x40 480x50"}
+      - *api
+      - *worker
+      - *courier
+      - *cashier
+      - *relay
+      - *scheduler
+    promql_expr_test:
+      - {expr: *firing, eval_time: 39m, exp_samples: []}
+      - {expr: *firing, eval_time: 45m, exp_samples: [{labels: '{alertname="HoldsDoNotEnd"}', value: 1}]}
+
+  - name: everything in the background is stuck or failing
+    interval: 1m
+    input_series:
+      - {series: "ticketing_outbox_oldest_seconds", values: "0+60x90"}
+      - {series: 'ticketing_overdue{kind="refunds"}', values: "3x90"}
+      - {series: 'ticketing_tasks_total{task="settle", result="failed"}', values: "0+1x90"}
+      - {series: 'rabbitmq_detailed_queue_messages{queue="dead"}', values: "2x90"}
+      - *api
+      - *worker
+      - *courier
+      - *cashier
+      - *relay
+      - *scheduler
+      - *sweeps
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 80m
+        exp_samples:
+          - {labels: '{alertname="DeadLetters"}', value: 1}
+          - {labels: '{alertname="MessagesWait"}', value: 1}
+          - {labels: '{alertname="TasksFail"}', value: 1}
+          - {labels: '{alertname="WorkOverdue"}', value: 1}
+
+  - name: receipts wait their turn for a while, and then for too long
+    interval: 1m
+    input_series:
+      - {series: 'ticketing_overdue{kind="fiscal_receipts"}', values: "0x9 700x80"}
+      - *api
+      - *worker
+      - *courier
+      - *cashier
+      - *relay
+      - *scheduler
+      - *sweeps
+    promql_expr_test:
+      - {expr: *firing, eval_time: 60m, exp_samples: []}
+      - {expr: *firing, eval_time: 75m, exp_samples: [{labels: '{alertname="ReceiptsWait"}', value: 1}]}
+
+  - name: trouble with money
+    interval: 1m
+    input_series:
+      - {series: 'ticketing_provider_circuit_open{provider="liqpay"}', values: "1x90"}
+      - {series: 'ticketing_refunds_total{provider="monobank", status="failed"}', values: "0x60 1x30"}
+      - {series: 'ticketing_reconciliation_differences{provider="liqpay"}', values: "1x90"}
+      - {series: "ticketing_broken_rules", values: "1x90"}
+      - *api
+      - *worker
+      - *courier
+      - *cashier
+      - *relay
+      - *scheduler
+      - *sweeps
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 80m
+        exp_samples:
+          - {labels: '{alertname="BooksDiffer"}', value: 1}
+          - {labels: '{alertname="ProviderHeldBack"}', value: 1}
+          - {labels: '{alertname="RefundRefused"}', value: 1}
+          - {labels: '{alertname="RulesBroken"}', value: 1}
+
+  - name: trouble with storage
+    interval: 1m
+    input_series:
+      - {series: "ticketing_log_archive_fails", values: "1x90"}
+      - {series: "ticketing_backup_age_seconds", values: "100000+60x90"}
+      - {series: "ticketing_offsite_age_seconds", values: "4000+60x90"}
+      - {series: 'ticketing_partition_days_left{parent="outbox"}', values: "3x90"}
+      - {series: 'ticketing_certificate_ends_timestamp_seconds{site="https://soon"}', values: "860000x90"}
+      - {series: 'ticketing_certificate_ends_timestamp_seconds{site="https://later"}', values: "1000000x90"}
+      - {series: "rabbitmq_disk_space_available_bytes", values: "1000000000x90"}
+      - *api
+      - *worker
+      - *courier
+      - *cashier
+      - *relay
+      - *scheduler
+      - *sweeps
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 80m
+        exp_samples:
+          - {labels: '{alertname="CertificateRunsOut"}', value: 1}
+          - {labels: '{alertname="CopyNotSentAway"}', value: 1}
+          - {labels: '{alertname="DiskFillsUp"}', value: 1}
+          - {labels: '{alertname="LogNotKept"}', value: 1}
+          - {labels: '{alertname="NoFreshBackup"}', value: 1}
+          - {labels: '{alertname="PartitionsRunOut"}', value: 1}

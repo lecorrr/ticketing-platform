@@ -393,6 +393,7 @@ services:
     volumes:
       - prometheus:/prometheus
       - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
     tmpfs: [/tmp]
     mem_limit: 512m
     networks: [data, outside]
@@ -402,6 +403,29 @@ services:
       timeout: 5s
       start_period: 60s
       start_interval: 1s
+
+  alertmanager:
+    <<: *hardened
+    profiles: [observability]
+    cpu_shares: 256
+    image: prom/alertmanager:v0.32.1
+    entrypoint: [/bin/sh, /etc/alertmanager/start.sh]
+    environment:
+      ALERT_TO: ${ALERT_TO:?who gets the alerts}
+      ALERT_FROM: ${TICKETING_MAIL_FROM}
+      ALERT_SMTP: ${ALERT_SMTP:?the address of a mail server, with its port}
+      ALERT_SMTP_USER:
+      ALERT_SMTP_PASSWORD:
+      ALERT_SMTP_TLS:
+    volumes:
+      - alertmanager:/alertmanager
+      - ./deploy/observability/alertmanager.sh:/etc/alertmanager/start.sh:ro
+    tmpfs: [/tmp]
+    mem_limit: 128m
+    networks: [outside]
+    healthcheck:
+      <<: *web-check
+      test: [CMD, wget, --quiet, --output-document=/dev/null, "http://127.0.0.1:9093/-/ready"]
 
   grafana:
     <<: *hardened
@@ -461,4 +485,5 @@ volumes:
   rabbitmq:
   certificates:
   prometheus:
+  alertmanager:
   grafana:

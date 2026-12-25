@@ -49,11 +49,12 @@ make pages     # the shop's pages in a real browser, 20 s
 make load      # a crowd: BUYERS=600 WITHIN=30 SEATS=3000 WAITING_ROOM=0
 make drill     # breaks one part after another during a sale, 4 min
 make accident  # destroys every ticket and brings them back, 1 min
-make observe   # dashboards and traces beside it
+make observe   # dashboards, traces and alerts beside it
 make check     # format, lint, types, tests; needs "make services" first
 ```
 
-`make` lists the rest.
+`make` lists the rest. An hour after `make observe`, two alerts say that there is no fresh backup and no copy of
+it elsewhere. On a laptop that is true and does no harm.
 
 When you have seen enough, this gives back all the memory and disk:
 

@@ -1,0 +1,194 @@
+# Each alert is about something a person should do something about, and says what to do first.
+# `make alerts` runs the tests in alerts.test.yml. docs/runbook.md has the longer version.
+#
+# What we promise buyers, over 30 days:
+#   - 99.9 % of requests for places and payments are answered within a second and without an error
+#   - 99 % of tickets are with the buyer's mail server a minute after they are asked for
+
+groups:
+  - name: promises
+    rules:
+      # The part of requests on the way to a ticket that broke the first promise.
+      - record: ticketing:buying_broken:ratio_rate5m
+        expr: |
+          1 - (
+            sum(rate(ticketing_http_request_seconds_bucket{method="POST", route=~"/v1/events/{event_id}/orders|/v1/orders/{order_id}/payments", status!~"5..", le="1.0"}[5m]))
+            /
+            sum(rate(ticketing_http_request_seconds_count{method="POST", route=~"/v1/events/{event_id}/orders|/v1/orders/{order_id}/payments"}[5m]))
+          )
+      - record: ticketing:buying_broken:ratio_rate1h
+        expr: |
+          1 - (
+            sum(rate(ticketing_http_request_seconds_bucket{method="POST", route=~"/v1/events/{event_id}/orders|/v1/orders/{order_id}/payments", status!~"5..", le="1.0"}[1h]))
+            /
+            sum(rate(ticketing_http_request_seconds_count{method="POST", route=~"/v1/events/{event_id}/orders|/v1/orders/{order_id}/payments"}[1h]))
+          )
+      # At this speed a month's worth of errors is used up in two days. Both windows have to say
+      # so: the long one that it matters, the short one that it is still going on.
+      - alert: BuyingFails
+        expr: ticketing:buying_broken:ratio_rate5m > 0.0144 and ticketing:buying_broken:ratio_rate1h > 0.0144
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of requests for places and payments fail or take more than a second"
+          first_step: "Dashboard 'Sale', row 'Buying'. Many answers 503: more people than the API can serve; docker compose up --detach --scale api=4 --no-recreate, and give the next sale like this a waiting room. Errors: docker compose logs api | grep '\"level\": \"error\"'. Slow: is a process of the API at 100 % of a core, or does PostgreSQL log slow statements? Did it begin with a deploy? Then make rollback."
+
+      - alert: TicketsComeLate
+        expr: |
+          sum(rate(ticketing_letter_seconds_bucket{kind="tickets", le="60.0"}[15m]))
+          / sum(rate(ticketing_letter_seconds_count{kind="tickets"}[15m])) < 0.9
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of tickets are mailed within a minute"
+          first_step: "docker compose logs courier. Does the mail server refuse or not answer? After a crowd the letters stand in line and go out by themselves. Buyers can still open their tickets from the page of their order."
+
+  - name: machinery
+    rules:
+      - alert: ProcessDown
+        expr: |
+          up{job="ticketing"} == 0
+          or label_replace(absent(up{process="api"}), "process", "api", "", "")
+          or label_replace(absent(up{process="worker"}), "process", "worker", "", "")
+          or label_replace(absent(up{process="courier"}), "process", "courier", "", "")
+          or label_replace(absent(up{process="cashier"}), "process", "cashier", "", "")
+          or label_replace(absent(up{process="relay"}), "process", "relay", "", "")
+          or label_replace(absent(up{process="scheduler"}), "process", "scheduler", "", "")
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.process }} does not answer"
+          first_step: "docker compose ps --all, then docker compose logs {{ $labels.process }}. A setting that is wrong stops a process with a message that names it."
+
+      # The one sweep that runs every few seconds. If it stops, nothing recurring runs.
+      - alert: HoldsDoNotEnd
+        expr: sum(increase(ticketing_tasks_total{task="holds.expire", result="done"}[2m])) < 1 or absent(ticketing_tasks_total{task="holds.expire", result="done"})
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "Nobody has looked for expired holds for two minutes; unpaid places stay taken"
+          first_step: "docker compose ps scheduler worker rabbitmq. The scheduler asks for it, RabbitMQ passes it on, the worker does it."
+
+      - alert: MessagesWait
+        expr: ticketing_outbox_oldest_seconds > 30
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "Work has been waiting for RabbitMQ for {{ $value | humanizeDuration }}"
+          first_step: "docker compose ps rabbitmq relay. Nothing is lost: everything goes out once RabbitMQ is back, and until then sweeps do the urgent part every 30 seconds."
+
+      - alert: WorkOverdue
+        expr: ticketing_overdue{kind!="fiscal_receipts"} > 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $value }} {{ $labels.kind }} should have been dealt with more than five minutes ago"
+          first_step: "docker compose logs worker courier cashier. Which provider or server does not answer?"
+
+      # After a rush they wait their turn: Checkbox takes about forty a minute.
+      - alert: ReceiptsWait
+        expr: ticketing_overdue{kind="fiscal_receipts"} > 0
+        for: 1h
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $value }} fiscal receipts have been waiting for an hour"
+          first_step: "docker compose logs cashier. If Checkbox answers and there were simply many sales, wait, or ask Checkbox for a higher limit and set CHECKBOX_REQUESTS_IN_10_S."
+
+      - alert: TasksFail
+        expr: sum by (task) (increase(ticketing_tasks_total{result="failed"}[10m])) > 0
+        for: 2m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.task }} ends in an error nobody foresaw"
+          first_step: "docker compose logs worker courier cashier | grep '\"level\": \"error\"'. It is tried again with the next sweep, so look whether it still happens."
+
+      - alert: DeadLetters
+        expr: sum(rabbitmq_detailed_queue_messages{queue="dead"}) > 0
+        for: 1m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $value }} messages killed the worker that took them, five times over"
+          first_step: "docker compose run --rm tool dead-letters shows them. The work itself is not lost, a sweep picks it up; the message says what kills a worker."
+
+  - name: money
+    rules:
+      - alert: ProviderHeldBack
+        expr: max by (provider) (ticketing_provider_circuit_open) == 1
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.provider }} keeps failing; requests to it are held back"
+          first_step: "Look at the provider's status page. Buyers are offered the other one. If it lasts, take it out of TICKETING_PAYMENT_PROVIDERS and deploy."
+
+      - alert: RefundRefused
+        expr: sum by (provider) (increase(ticketing_refunds_total{status="failed"}[1h])) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.provider }} refused a refund, and a buyer waits for the money"
+          first_step: "The order's page shows the reason. Often the account has too little on it. Then POST /v1/organiser/refunds/{id}/retry."
+
+      - alert: BooksDiffer
+        expr: ticketing_reconciliation_differences > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $value }} payments differ between our books and {{ $labels.provider }}'s"
+          first_step: "docker compose run --rm tool reconcile --since <yesterday> lists them."
+
+      - alert: RulesBroken
+        expr: ticketing_broken_rules > 0
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $value }} rules about seats and money do not hold"
+          first_step: "docker compose run --rm tool verify names the rows. Never correct them by hand before the cause is known."
+
+  - name: storage
+    rules:
+      - alert: LogNotKept
+        expr: ticketing_log_archive_fails == 1
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "PostgreSQL cannot copy its log away; a restore would lose what happens now"
+          first_step: "docker compose logs postgres | grep archive. Is the backups volume full?"
+
+      - alert: NoFreshBackup
+        expr: ticketing_backup_age_seconds > 26 * 3600
+        for: 1h
+        labels: {severity: ticket}
+        annotations:
+          summary: "The database has not been backed up in the last 26 hours"
+          first_step: "make backup, and look why the timer did not: systemctl status ticketing-backup."
+
+      - alert: CopyNotSentAway
+        expr: ticketing_offsite_age_seconds > 15 * 60
+        for: 30m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ if gt $value 1e9 }}The backups are on the database's own disk and nowhere else{{ else }}The backups were last sent away {{ $value | humanizeDuration }} ago{{ end }}"
+          first_step: "scripts/backup.sh --send says what is wrong. Is RESTIC_REPOSITORY set in .env, and does that place answer? Then systemctl status ticketing-offsite."
+
+      # Caddy renews it when a third of its time is left: a month, or two weeks with the shorter
+      # certificates that are coming.
+      - alert: CertificateRunsOut
+        expr: ticketing_certificate_ends_timestamp_seconds - time() < 10 * 86400
+        labels: {severity: page}
+        annotations:
+          summary: "Browsers refuse the certificate of {{ $labels.site }}, or will within ten days"
+          first_step: "make doctor says what is wrong with it, docker compose logs web | grep certificate why it was not renewed. Usual reasons: the name points to another machine, or ports 80 and 443 cannot be reached from outside."
+
+      - alert: PartitionsRunOut
+        expr: ticketing_partition_days_left < 5
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "In {{ $value }} days {{ $labels.parent }} has no partition for a new row, and sales stop"
+          first_step: "docker compose run --rm tool partitions says what is in the way."
+
+      # RabbitMQ measures the disk its files are on, and here all volumes are on the same one.
+      - alert: DiskFillsUp
+        expr: rabbitmq_disk_space_available_bytes < 5e9
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $value | humanize1024 }}B of disk are left"
+          first_step: "docker system df --verbose. Old backups are the largest thing: scripts/backup.sh keeps the last seven."
