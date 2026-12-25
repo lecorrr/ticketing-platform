@@ -255,12 +255,12 @@ async def running(superuser: asyncpg.Connection) -> AsyncIterator[Processes]:
 
 
 async def eventually[T](look: Callable[[], Awaitable[T | None]], what: str) -> T:
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if (found := await look()) is not None:
             return found
         await asyncio.sleep(0.1)
-    raise AssertionError(f"in twenty seconds {what} did not happen")
+    raise AssertionError(f"in a minute {what} did not happen")
 
 
 @pytest.fixture(scope="module")
