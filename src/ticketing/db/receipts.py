@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,6 +32,14 @@ async def ask_for(
         )
 
 
+async def find(
+    session: AsyncSession, receipt_id: UUID, *, lock: bool = False
+) -> FiscalReceipt | None:
+    return await session.get(
+        FiscalReceipt, receipt_id, with_for_update=lock, populate_existing=lock
+    )
+
+
 async def of_order(session: AsyncSession, order_id: UUID) -> list[FiscalReceipt]:
     return list(
         await session.scalars(
@@ -40,3 +48,29 @@ async def of_order(session: AsyncSession, order_id: UUID) -> list[FiscalReceipt]
             .order_by(FiscalReceipt.created_at, FiscalReceipt.id)
         )
     )
+
+
+async def of_sale(session: AsyncSession, order_id: UUID) -> FiscalReceipt | None:
+    return await session.scalar(
+        select(FiscalReceipt).where(
+            FiscalReceipt.order_id == order_id, FiscalReceipt.kind == "sale"
+        )
+    )
+
+
+async def ask_again_for_failed(session: AsyncSession) -> int:
+    """With new ids: the registrar does not take a second receipt under an old one."""
+    again = await session.execute(
+        update(FiscalReceipt)
+        .where(FiscalReceipt.status == "failed")
+        .values(
+            id=func.gen_random_uuid(),
+            status="requested",
+            attempts=0,
+            failure=None,
+            next_attempt_at=func.now(),
+        )
+        .returning(FiscalReceipt.id)
+        .execution_options(synchronize_session=False)
+    )
+    return len(again.all())

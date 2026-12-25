@@ -13,8 +13,9 @@ from ticketing import __version__, config
 from ticketing.core.errors import ConfigError
 from ticketing.core.payments import Provider
 from ticketing.db.session import Database
+from ticketing.providers.checkbox import Checkbox
 from ticketing.providers.contract import PaymentProvider
-from ticketing.providers.http import ProviderHttp
+from ticketing.providers.http import Pace, ProviderHttp
 from ticketing.providers.liqpay import LiqPay
 from ticketing.providers.mail import Mailer
 from ticketing.providers.monobank import Monobank
@@ -27,6 +28,7 @@ from ticketing.services.accounts import AccountService
 from ticketing.services.catalogue import Catalogue
 from ticketing.services.door import DoorService
 from ticketing.services.events import EventService
+from ticketing.services.fiscal import FiscalService
 from ticketing.services.letters import LetterService
 from ticketing.services.links import Links
 from ticketing.services.orders import OrderService
@@ -129,6 +131,20 @@ class Container:
             )
         monobank = config.load(config.MonobankSettings)
         return Monobank(http, token=monobank.token.get_secret_value(), base_url=monobank.base_url)
+
+    @cached_property
+    def registrar(self) -> Checkbox:
+        checkbox = config.load(config.CheckboxSettings)
+        # Half a second to spare: a request that was slow on its way counts later over there.
+        pace = Pace(checkbox.requests_in_10_s, 10.5)
+        return Checkbox(
+            ProviderHttp("checkbox", self.http, self.metrics, pace=pace),
+            license_key=checkbox.license_key.get_secret_value(),
+            pin_code=checkbox.pin_code.get_secret_value(),
+            base_url=checkbox.base_url,
+            version=__version__,
+            clock=self.clock,
+        )
 
     @cached_property
     def mailer(self) -> Mailer:
@@ -255,6 +271,10 @@ class Container:
             metrics=self.metrics,
             clock=self.clock,
         )
+
+    @cached_property
+    def fiscal(self) -> FiscalService:
+        return FiscalService(database=self.database, registrar=self.registrar, clock=self.clock)
 
     @cached_property
     def reconciliation(self) -> Reconciliation:

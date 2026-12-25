@@ -1,10 +1,12 @@
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID, uuid4
 
 import pytest
 
 from simulators.app import Simulators, SimulatorSettings
 from simulators.bank import Payment
+from simulators.checkbox import NewReceipt, NewShift
 from tests.support.simulators import ENVIRONMENT
 
 
@@ -16,7 +18,7 @@ def settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimulatorSettin
     return SimulatorSettings()
 
 
-async def test_payments_are_remembered_when_the_simulators_were_restarted(
+async def test_payments_and_receipts_are_remembered_when_the_simulators_were_restarted(
     settings: SimulatorSettings,
 ) -> None:
     before = Simulators(settings)
@@ -36,9 +38,24 @@ async def test_payments_are_remembered_when_the_simulators_were_restarted(
         )
         assert before.bank.take(payment)
         assert before.bank.give_back(payment, 5000, "refund-1")
+        shift = await before.checkbox.open_shift(NewShift(id=uuid4()))
+        await before.checkbox.one_shift(UUID(shift["id"]))
+        sold = await before.checkbox.sell(
+            NewReceipt.model_validate(
+                {
+                    "id": uuid4(),
+                    "goods": [
+                        {"good": {"code": "1", "name": "Квиток", "price": 5000}, "quantity": 1000}
+                    ],
+                    "payments": [{"type": "CASHLESS", "value": 5000}],
+                }
+            )
+        )
 
     after = Simulators(settings)
     app = after.app()
     async with app.router.lifespan_context(app):
         assert after.bank.payments == before.bank.payments
         assert after.bank.payments["monobank", "p2Kd"].refunded_kop == 5000
+        assert after.checkbox.shift == before.checkbox.shift
+        assert await after.checkbox.receipt(UUID(sold["id"]))

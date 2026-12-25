@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from simulators.bank import Bank
+from simulators.checkbox import CheckboxRefusedError, CheckboxSimulator
 from simulators.faults import Faults, Trouble
 from simulators.liqpay import LiqPaySimulator
 from simulators.monobank import MonobankSimulator, RefusedError
@@ -26,6 +27,9 @@ class SimulatorSettings(BaseSettings):
     liqpay_public_key: str
     liqpay_private_key: str
     monobank_token: str
+    checkbox_license_key: str
+    checkbox_pin_code: str
+    checkbox_requests_in_10_s: int = 15
     # Where a browser finds the simulators.
     liqpay_page_url: str = "http://localhost:8090"
     simulator_retry_after_s: float = 5
@@ -59,22 +63,31 @@ class Simulators:
         self.monobank = MonobankSimulator(
             self.bank, token=settings.monobank_token, page_url=settings.liqpay_page_url
         )
+        self.checkbox = CheckboxSimulator(
+            self.trouble,
+            license_key=settings.checkbox_license_key,
+            pin_code=settings.checkbox_pin_code,
+            requests_in_10_s=settings.checkbox_requests_in_10_s,
+        )
 
     def app(self) -> FastAPI:
         @asynccontextmanager
         async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             if self._memory:
                 self.bank.recall(self._memory / "bank.json")
+                self.checkbox.recall(self._memory / "checkbox.json")
             yield
             if self._memory:
                 self.bank.write_down(self._memory / "bank.json")
+                self.checkbox.write_down(self._memory / "checkbox.json")
             with contextlib.suppress(RuntimeError):
                 await self.client.aclose()
 
         app = FastAPI(title="Provider simulators", lifespan=lifespan, openapi_url=None)
-        for provider in (self.liqpay, self.monobank):
+        for provider in (self.liqpay, self.monobank, self.checkbox):
             app.include_router(provider.router)
         app.add_exception_handler(RefusedError, _monobank_error)
+        app.add_exception_handler(CheckboxRefusedError, _checkbox_error)
         app.get("/health")(self.health)
         app.get("/sim/faults")(self.faults)
         app.put("/sim/faults")(self.set_faults)
@@ -110,12 +123,21 @@ class Simulators:
                 for name in ("liqpay", "monobank")
             },
             "callbacks": vars(self.bank.callbacks),
+            "receipts": {
+                status: sum(1 for r in self.checkbox.receipts.values() if r["status"] == status)
+                for status in ("CREATED", "DONE", "ERROR")
+            },
         }
 
 
 async def _monobank_error(request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, RefusedError)  # noqa: S101
     return JSONResponse({"errCode": error.code, "errText": error.text}, status_code=error.status)
+
+
+async def _checkbox_error(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, CheckboxRefusedError)  # noqa: S101
+    return JSONResponse({"message": error.message}, status_code=error.status)
 
 
 def create_app() -> FastAPI:

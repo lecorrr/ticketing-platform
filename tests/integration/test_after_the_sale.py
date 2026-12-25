@@ -12,7 +12,7 @@ from tests.support.clock import Clock
 from tests.support.papers import codes_in, text_of
 from tests.support.people import PASSWORD, Organiser
 from tests.support.post import PostBox
-from tests.support.sales import Shop
+from tests.support.sales import Purchase, Shop
 from tests.support.shows import put_on
 from tests.support.smtp import SmtpServer
 from ticketing.container import Container
@@ -35,6 +35,160 @@ async def strict_mail(
         mailer = Mailer(f"smtp://{server.address}", "tickets@example.com")
         monkeypatch.setattr(worker.letters, "_mailer", mailer)
         yield server
+
+
+async def register(shop: Shop, purchase: Purchase) -> list[dict[str, Any]]:
+    """Hands an order's receipts in, and then asks what became of them."""
+    for _ in range(2):
+        for receipt in (await purchase.own())["receipts"]:
+            await shop.worker.fiscal.register(purchase.show.organiser.id, UUID(receipt["id"]))
+    seen: list[dict[str, Any]] = (await purchase.own())["receipts"]
+    return seen
+
+
+def at_checkbox(shop: Shop, receipt: dict[str, Any]) -> dict[str, Any]:
+    return shop.providers.simulators.checkbox.receipts[UUID(receipt["id"])]
+
+
+async def test_a_sale_and_a_return_are_registered(organiser: Organiser, shop: Shop) -> None:
+    purchase = await shop.buy(await put_on(organiser), [1, 2])
+    [sale] = await register(shop, purchase)
+    assert (sale["kind"], sale["status"]) == ("sale", "done")
+    assert sale["fiscal_code"]
+    known = at_checkbox(shop, sale)
+    assert known["total_sum"] == 105000
+    assert UUID(sale["id"]).version == 4, "Checkbox asks for a random UUID"
+    await purchase.refund([2])
+    refund = (await purchase.own())["refunds"][0]
+    await shop.worker.refunds.send(organiser.id, UUID(refund["id"]))
+    _, returned = await register(shop, purchase)
+    assert (returned["kind"], returned["status"]) == ("return", "done")
+    known = at_checkbox(shop, returned)
+    assert (known["type"], known["total_sum"]) == ("RETURN", 52500)
+    assert known["related_receipt_id"] == sale["id"]
+
+
+async def test_a_receipt_whose_answer_is_lost_is_registered_once(
+    organiser: Organiser, shop: Shop, clock: Clock
+) -> None:
+    purchase = await shop.buy(await put_on(organiser), [1])
+    before = len(shop.providers.simulators.checkbox.receipts)
+    shop.providers.faults(lost_answers=1)
+    assert (await register(shop, purchase))[0]["status"] == "sent"
+    shop.providers.faults(lost_answers=0)
+    clock.forward(minutes=2)
+    assert (await register(shop, purchase))[0]["status"] == "done"
+    assert len(shop.providers.simulators.checkbox.receipts) == before + 1
+
+
+async def test_a_receipt_costs_two_requests_and_nobody_waits_for_the_tax_service(
+    organiser: Organiser, shop: Shop, clock: Clock, superuser: asyncpg.Connection
+) -> None:
+    """Checkbox takes only so many. After a rush every one more is another hour of waiting."""
+    show = await put_on(organiser)
+    await register(shop, await shop.buy(show, [1]))  # signs in and opens the shift
+    checkbox = shop.providers.simulators.checkbox
+    purchase = await shop.buy(show, [2])
+    [receipt] = (await purchase.own())["receipts"]
+    due = "SELECT next_attempt_at FROM fiscal_receipts WHERE id = $1"
+    before = checkbox.asked
+    await shop.worker.fiscal.register(organiser.id, UUID(receipt["id"]))
+    assert checkbox.asked == before + 1
+    assert (await purchase.own())["receipts"][0]["status"] == "sent"
+    assert (await superuser.fetchval(due, UUID(receipt["id"])) - clock()).total_seconds() == 5
+    clock.forward(seconds=5)
+    await shop.worker.fiscal.register(organiser.id, UUID(receipt["id"]))
+    assert checkbox.asked == before + 2
+    assert (await purchase.own())["receipts"][0]["status"] == "done"
+
+
+async def test_a_shift_that_somebody_else_closed_is_opened_again(
+    organiser: Organiser, shop: Shop
+) -> None:
+    show = await put_on(organiser)
+    await register(shop, await shop.buy(show, [1]))
+    shop.providers.simulators.checkbox.shift = None
+    [receipt] = await register(shop, await shop.buy(show, [2]))
+    assert receipt["status"] == "done"
+
+
+async def test_a_return_waits_for_the_receipt_it_names(
+    organiser: Organiser, shop: Shop, clock: Clock, superuser: asyncpg.Connection
+) -> None:
+    purchase = await shop.buy(await put_on(organiser), [1])
+    await purchase.refund()
+    refund = (await purchase.own())["refunds"][0]
+    await shop.worker.refunds.send(organiser.id, UUID(refund["id"]))
+    back = await superuser.fetchval(
+        "SELECT id FROM fiscal_receipts WHERE order_id = $1 AND kind = 'return'", purchase.id
+    )
+    await shop.worker.fiscal.register(organiser.id, back)
+    states = {receipt["kind"]: receipt["status"] for receipt in (await purchase.own())["receipts"]}
+    assert states == {"sale": "requested", "return": "requested"}
+    clock.forward(minutes=3)
+    await register(shop, purchase)
+    states = {receipt["kind"]: receipt["status"] for receipt in await register(shop, purchase)}
+    assert states == {"sale": "done", "return": "done"}
+
+
+async def test_a_refused_receipt_goes_again_under_a_new_number(
+    organiser: Organiser, shop: Shop
+) -> None:
+    purchase = await shop.buy(await put_on(organiser), [1])
+    shop.providers.faults(tax_errors=1)
+    [refused] = await register(shop, purchase)
+    assert refused["status"] == "failed"
+    assert "ФСКО" in refused["failure"]
+    shop.providers.faults(tax_errors=0)
+    assert await shop.worker.fiscal.retry_failed(organiser.id) == 1
+    [done] = await register(shop, purchase)
+    assert (done["status"], done["id"] == refused["id"]) == ("done", False)
+
+
+async def test_a_shift_is_opened_when_needed_and_closed_at_night(
+    organiser: Organiser, shop: Shop
+) -> None:
+    show = await put_on(organiser)
+    await register(shop, await shop.buy(show, [1]))
+    assert await shop.worker.fiscal.close_day()
+    assert not await shop.worker.fiscal.close_day(), "it is closing already"
+    assert shop.providers.simulators.checkbox.shift is None
+    assert not await shop.worker.fiscal.close_day(), "there was no shift to close"
+    # In the meantime the cashier was signed out as well.
+    shop.providers.simulators.checkbox.sign_everybody_out()
+    [next_day] = await register(shop, await shop.buy(show, [2]))
+    assert next_day["status"] == "done"
+
+
+async def test_a_receipt_that_comes_while_the_shift_is_closing_goes_into_the_next_one(
+    organiser: Organiser, shop: Shop
+) -> None:
+    show = await put_on(organiser)
+    checkbox = shop.providers.simulators.checkbox
+    await register(shop, await shop.buy(show, [1]))
+    first = checkbox.shift
+    assert await shop.worker.fiscal.close_day()
+    [receipt] = await register(shop, await shop.buy(show, [2]))
+    assert receipt["status"] == "done"
+    assert first
+    assert checkbox.shift
+    assert checkbox.shift["id"] != first["id"]
+
+
+async def test_no_shift_lasts_a_day_even_if_nobody_closes_it_at_night(
+    organiser: Organiser, shop: Shop, clock: Clock
+) -> None:
+    """The reminder to close it stands in line with the receipts, and after a rush that is long."""
+    show = await put_on(organiser)
+    checkbox = shop.providers.simulators.checkbox
+    shifts = []
+    for place, hours in ((1, 0), (2, 22), (3, 1)):
+        clock.forward(hours=hours)
+        [receipt] = await register(shop, await shop.buy(show, [place]))
+        assert receipt["status"] == "done"
+        assert checkbox.shift
+        shifts.append(checkbox.shift["id"])
+    assert shifts[0] == shifts[1] != shifts[2]
 
 
 async def send_letters(
