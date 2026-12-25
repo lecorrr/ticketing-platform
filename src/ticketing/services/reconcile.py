@@ -7,7 +7,7 @@ everything else is reported to a person, and nothing is "corrected" in the ledge
 """
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -53,11 +53,19 @@ class Reconciliation:
         providers: Mapping[Provider, PaymentProvider],
         settlement: Settlement,
         metrics: Metrics,
+        clock: Callable[[], datetime],
     ) -> None:
         self._database = database
         self._providers = providers
         self._settlement = settlement
         self._metrics = metrics
+        self._clock = clock
+
+    async def last_two_days(self) -> list[Difference]:
+        """Up to an hour ago, so that nothing is still under way, and two days although it runs
+        every night, so that a night on which it did not run is made up for."""
+        until = self._clock() - timedelta(hours=1)
+        return await self.compare(until - timedelta(days=2), until)
 
     async def compare(self, since: datetime, until: datetime) -> list[Difference]:
         found = []

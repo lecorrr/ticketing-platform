@@ -50,6 +50,11 @@ async def refunds_due(session: AsyncSession, *, how_many: int) -> list[tuple[UUI
     return await _due(session, "refunds_due", how_many)
 
 
+async def events_to_refund(session: AsyncSession) -> list[tuple[UUID, UUID]]:
+    rows = await session.execute(text("SELECT organiser_id, id FROM lookup.events_to_refund()"))
+    return [(row.organiser_id, row.id) for row in rows]
+
+
 async def find(session: AsyncSession, payment_id: UUID, *, lock: bool = False) -> Payment | None:
     return await session.get(Payment, payment_id, with_for_update=lock, populate_existing=lock)
 

@@ -1,9 +1,11 @@
 """What the program does without being asked: every job runs, old things go, and work that stays
 undone is counted."""
 
+import asyncio
+import inspect
 from collections.abc import AsyncIterator
 from datetime import timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
@@ -14,6 +16,24 @@ from tests.support.sales import Shop
 from tests.support.shows import put_on
 from ticketing.container import Container
 from ticketing.db.outbox import Topic, announce
+from ticketing.jobs.tasks import ANNOUNCED, SWEEPS
+
+
+@pytest.mark.parametrize("name", SWEEPS)
+async def test_every_sweep_runs(worker: Container, name: str) -> None:
+    await SWEEPS[name].run(worker)
+
+
+@pytest.mark.parametrize("topic", Topic)
+async def test_every_message_is_taken_and_one_about_nothing_does_no_harm(
+    worker: Container, topic: Topic
+) -> None:
+    job = ANNOUNCED[topic]
+    takes_ids = any(
+        parameter.kind is parameter.VAR_POSITIONAL
+        for parameter in inspect.signature(job.run).parameters.values()
+    )
+    await job.run(worker, *([uuid4(), uuid4()] if takes_ids else []))
 
 
 @pytest.fixture
@@ -106,3 +126,42 @@ async def test_books_that_do_not_add_up_are_counted(
     await superuser.execute(change, purchase.id, -1)
     assert (await worker.reports.verify())[1] == []
     assert worker.metrics.registry.get_sample_value("ticketing_broken_rules") == 0
+
+
+async def test_a_sweep_finds_what_no_message_told_of(
+    organiser: Organiser, shop: Shop, worker: Container, superuser: asyncpg.Connection
+) -> None:
+    """All messages are lost: the event is still paid back, and the letters still go out."""
+    show = await put_on(organiser)
+    purchase, held = await shop.buy(show, [1]), await shop.hold(show, [2])
+    await organiser.owner.post(f"/v1/organiser/events/{show.id}/cancel")
+    assert await worker.refunds.refund_cancelled() == 2
+    assert await worker.refunds.refund_cancelled() == 0
+    await worker.refunds.send_due()
+    assert (await purchase.see())["status"] == "refunded"
+    assert (await held.see())["status"] == "cancelled"
+    assert await worker.letters.send_due() >= 2
+    waiting = await superuser.fetchval(
+        "SELECT count(*) FROM letters WHERE organiser_id = $1 AND status = 'waiting'", organiser.id
+    )
+    assert waiting == 0
+
+
+async def test_one_order_that_cannot_be_refunded_does_not_stop_the_others(
+    organiser: Organiser, shop: Shop, worker: Container, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show = await put_on(organiser)
+    orders = [await shop.buy(show, [place]) for place in (1, 2, 3)]
+    await organiser.owner.post(f"/v1/organiser/events/{show.id}/cancel")
+    refund = worker.refunds._refund_cancelled_order
+
+    async def fail_for_one(organiser_id: UUID, order_id: UUID) -> None:
+        if order_id == orders[1].id:
+            raise RuntimeError("the test wants it to fail")
+        await refund(organiser_id, order_id)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker.refunds, "_refund_cancelled_order", fail_for_one)
+        async with asyncio.timeout(10):
+            assert await worker.refunds.refund_event(organiser.id, show.id) == 2
+    assert await worker.refunds.refund_event(organiser.id, show.id) == 1

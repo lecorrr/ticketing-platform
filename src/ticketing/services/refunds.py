@@ -304,6 +304,12 @@ class RefundService:
                 object_id=refund.id,
             )
 
+    async def refund_cancelled(self) -> int:
+        """Look for cancelled events that are not dealt with, in case a message got lost."""
+        async with self._database.as_nobody() as session:
+            found = await payments.events_to_refund(session)
+        return sum([await self.refund_event(*event) for event in found])
+
     async def refund_event(self, organiser_id: UUID, event_id: UUID) -> int:
         """Give everybody their money back. Each order is a transaction of its own, so wherever
         this stops, the next run goes on from there. Returns how many orders were dealt with."""

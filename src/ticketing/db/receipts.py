@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +30,13 @@ async def ask_for(
         await announce(
             session, Topic.REGISTER_RECEIPT, organiser_id=organiser_id, object_id=receipt_id
         )
+
+
+async def due(session: AsyncSession, *, how_many: int) -> list[tuple[UUID, UUID]]:
+    rows = await session.execute(
+        text("SELECT organiser_id, id FROM lookup.fiscal_receipts_due(:n)"), {"n": how_many}
+    )
+    return [(row.organiser_id, row.id) for row in rows]
 
 
 async def find(

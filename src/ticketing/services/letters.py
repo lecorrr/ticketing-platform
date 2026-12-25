@@ -64,6 +64,13 @@ class LetterService:
         self._metrics = metrics
         self._clock = clock
 
+    async def send_due(self, *, how_many: int = 200) -> int:
+        async with self._database.as_nobody() as session:
+            due = await letters.due(session, how_many=how_many)
+        for organiser_id, letter_id in due:
+            await self.send(organiser_id, letter_id)
+        return len(due)
+
     async def send(self, organiser_id: UUID, letter_id: UUID) -> None:
         """If this process dies after the mail server took the letter and before that is written
         down, the letter goes out twice. The other way round it might not go out at all."""

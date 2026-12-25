@@ -100,12 +100,12 @@ plugins = ["pydantic.mypy"]
 files = ["src", "simulators", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg.*", "fpdf.*", "opentelemetry.instrumentation.celery.*", "pypdfium2.*"]
+module = ["asyncpg.*", "celery.*", "fpdf.*", "opentelemetry.instrumentation.celery.*", "pypdfium2.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-# The tracing instrumentation and parts of the Prometheus client have no types.
-module = ["ticketing.telemetry"]
+# Celery, kombu, the tracing instrumentation and parts of the Prometheus client have no types.
+module = ["ticketing.jobs.*", "ticketing.telemetry"]
 disallow_untyped_decorators = false
 disallow_untyped_calls = false
 disallow_subclassing_any = false
@@ -148,7 +148,7 @@ include_external_packages = true
 name = "Layers: entry points, wiring, services, adapters, core"
 type = "layers"
 layers = [
-    "ticketing.api",
+    "ticketing.api | ticketing.jobs",
     "ticketing.container",
     "ticketing.services",
     "ticketing.db | ticketing.store | ticketing.providers | ticketing.security | ticketing.documents",

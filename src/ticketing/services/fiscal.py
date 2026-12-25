@@ -40,6 +40,13 @@ class FiscalService:
         self._registrar = registrar
         self._clock = clock
 
+    async def register_due(self, *, how_many: int = 50) -> int:
+        async with self._database.as_nobody() as session:
+            due = await receipts.due(session, how_many=how_many)
+        for organiser_id, receipt_id in due:
+            await self.register(organiser_id, receipt_id)
+        return len(due)
+
     async def register(self, organiser_id: UUID, receipt_id: UUID) -> None:
         """Bring one receipt a step further: hand it in, or ask what became of it. This can be
         called at any time, any number of times."""

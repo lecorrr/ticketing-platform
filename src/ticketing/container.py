@@ -285,6 +285,7 @@ class Container:
             providers=self.providers,
             settlement=self.settlement,
             metrics=self.metrics,
+            clock=self.clock,
         )
 
     @cached_property

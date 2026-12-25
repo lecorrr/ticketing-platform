@@ -305,6 +305,15 @@ class OrderService:
             freed = await self._let_go(session, order, OrderStatus.CANCELLED)
         await self._live.announce(order.event_id, freed=freed)
 
+    async def expire_due(self, *, how_many: int = 500) -> int:
+        """Free the places of everybody who took too long. Returns how many orders that were."""
+        async with self._database.as_nobody() as session:
+            due = await orders.due_to_expire(session, how_many=how_many)
+        expired = 0
+        for organiser_id, order_id in due:
+            expired += await self.expire(organiser_id, order_id)
+        return expired
+
     async def expire(self, organiser_id: UUID, order_id: UUID) -> bool:
         async with self._database.as_organiser(organiser_id) as session:
             order = await orders.find(session, order_id, lock=True)

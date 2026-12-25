@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +35,13 @@ async def write(
         ).returning(Letter.id)
     )
     await announce(session, Topic.SEND_LETTER, organiser_id=organiser_id, object_id=letter_id)
+
+
+async def due(session: AsyncSession, *, how_many: int) -> list[tuple[UUID, UUID]]:
+    rows = await session.execute(
+        text("SELECT organiser_id, id FROM lookup.letters_due(:n)"), {"n": how_many}
+    )
+    return [(row.organiser_id, row.id) for row in rows]
 
 
 async def take(session: AsyncSession, letter_id: UUID, *, wait: bool = False) -> Letter | None:

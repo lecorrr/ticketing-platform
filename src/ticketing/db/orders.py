@@ -47,6 +47,13 @@ async def organiser_of_order(session: AsyncSession, order_id: UUID) -> UUID | No
     return found
 
 
+async def due_to_expire(session: AsyncSession, *, how_many: int) -> list[tuple[UUID, UUID]]:
+    rows = await session.execute(
+        text("SELECT organiser_id, id FROM lookup.orders_due_to_expire(:n)"), {"n": how_many}
+    )
+    return [(row.organiser_id, row.id) for row in rows]
+
+
 async def find(session: AsyncSession, order_id: UUID, *, lock: bool = False) -> Order | None:
     return await session.get(Order, order_id, with_for_update=lock)
 
