@@ -311,6 +311,70 @@ services:
       start_interval: 3s
     stop_grace_period: 30s
 
+  # --- how it is doing: docker compose --profile observability ... or `make observe` ----------------
+
+  prometheus:
+    <<: *hardened
+    profiles: [observability]
+    cpu_shares: 256
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=35d
+      - --storage.tsdb.retention.size=5GB
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+    volumes:
+      - prometheus:/prometheus
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    networks: [data, outside]
+    healthcheck: &web-check
+      test: [CMD, wget, --quiet, --output-document=/dev/null, "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+
+  grafana:
+    <<: *hardened
+    profiles: [observability]
+    cpu_shares: 256
+    image: grafana/grafana-oss:13.0.2
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?run "make env" first}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/sale.json
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./deploy/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/observability/grafana/dashboards:/etc/grafana/dashboards:ro
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    networks: [outside]
+    healthcheck:
+      <<: *web-check
+      test: [CMD, wget, --quiet, --output-document=/dev/null, "http://127.0.0.1:3000/api/health"]
+
+  jaeger:
+    <<: *hardened
+    profiles: [observability]
+    cpu_shares: 256
+    image: jaegertracing/jaeger:2.23.0
+    ports: ["127.0.0.1:${JAEGER_PORT:-16686}:16686"]
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    networks: [outside]
+    healthcheck:
+      <<: *web-check
+      test: [CMD, wget, --quiet, --output-document=/dev/null, "http://127.0.0.1:13133/status"]
+
 networks:
   # No way out and no way in: databases talk to the program and to nobody else.
   data: {internal: true}
@@ -327,3 +391,5 @@ volumes:
   redis:
   rabbitmq:
   certificates:
+  prometheus:
+  grafana:

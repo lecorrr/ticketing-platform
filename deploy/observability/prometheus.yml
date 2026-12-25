@@ -1,0 +1,22 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+  # Every process of the program answers on port 9000. Docker's DNS knows how many there are.
+  - job_name: ticketing
+    dns_sd_configs:
+      - {names: [api, worker, courier, cashier, relay, scheduler], type: A, port: 9000, refresh_interval: 5s}
+    relabel_configs:
+      - {source_labels: [__meta_dns_name], target_label: process}
+
+  - job_name: web
+    static_configs: [{targets: ["web:9180"]}]
+
+  - job_name: rabbitmq
+    static_configs: [{targets: ["rabbitmq:15692"]}]
+
+  - job_name: rabbitmq-queues
+    metrics_path: /metrics/detailed
+    params: {family: [queue_coarse_metrics, queue_consumer_count]}
+    static_configs: [{targets: ["rabbitmq:15692"]}]

@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
-.PHONY: help env up down smoke pages destroy install services services-down check lint \
-	types test format doctor
+.PHONY: help env up observe down smoke pages destroy install services services-down \
+	check lint types test format doctor
 
 -include .env
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
@@ -17,6 +17,7 @@ help:
 	@echo "On a laptop"
 	@echo "  env            write .env with new passwords and keys"
 	@echo "  up             build and run the whole system, with simulated payment providers"
+	@echo "  observe        the same with Prometheus, Grafana and Jaeger beside it, from now on"
 	@echo "  smoke          one buyer and one organiser, from the invitation to the refund"
 	@echo "  pages          the shop's pages in a real browser (downloads one, 280 MB)"
 	@echo "  down           stop everything; the data is kept"
@@ -54,6 +55,16 @@ up:
 		echo "Letters to buyers:   http://localhost:8025"; \
 	fi
 	@echo "The shop:            $(TICKETING_PUBLIC_URL)"
+
+# Kept in .env, so that a deploy or a restart does not switch it off again.
+observe:
+	@. ./scripts/settings.sh \
+		&& keep_setting COMPOSE_PROFILES observability \
+		&& keep_setting TICKETING_OTLP_URL http://jaeger:4318
+	@$(MAKE) --no-print-directory up
+	@echo "Dashboards:          http://localhost:3000 (admin, GRAFANA_PASSWORD from .env)"
+	@echo "Traces:              http://localhost:16686"
+	@echo "Metrics and alerts:  http://localhost:9090"
 
 down:
 	docker compose --profile '*' down --remove-orphans

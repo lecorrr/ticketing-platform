@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: ticketing
+    type: file
+    # Changes made in the browser are lost with the next restart. Export them to these files.
+    allowUiUpdates: true
+    options: {path: /etc/grafana/dashboards}
