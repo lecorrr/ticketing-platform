@@ -42,8 +42,10 @@ services:
     <<: *local-tool
     image: axllent/mailpit:v1.35.1
     ports: ["127.0.0.1:${MAILPIT_PORT:-8025}:8025"]
+    # The letters lie in /tmp until the catcher forgets the oldest, once a minute, and count as
+    # memory there. The largest crowd of `make stress` gets 10,000 of them.
     tmpfs: [/tmp]
-    mem_limit: 128m
+    mem_limit: 512m
     networks: [outside]
 
   # Puts an organiser with four events into an empty shop, and ends.
