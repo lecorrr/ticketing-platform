@@ -236,7 +236,9 @@ class Container:
     def refunds(self) -> RefundService:
         return RefundService(
             database=self.database,
+            providers=self.providers,
             live=self.live,
+            metrics=self.metrics,
             clock=self.clock,
         )
 

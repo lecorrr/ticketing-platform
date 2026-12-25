@@ -162,6 +162,91 @@ async def test_a_second_card_on_the_same_page_counts_although_its_callback_got_l
     assert (await purchase.see())["status"] == "paid"
 
 
+@BOTH
+async def test_money_that_comes_late_still_gets_the_places_if_they_are_free(
+    organiser: Organiser, shop: Shop, clock: Clock, provider: str
+) -> None:
+    purchase = await shop.hold(await put_on(organiser), [1, 2])
+    form = await purchase.form(provider)
+    await shop.providers.pay(form)
+    clock.forward(minutes=20)
+    assert await shop.worker.orders.expire(organiser.id, purchase.id)
+    assert (await purchase.see())["status"] == "expired"
+    await shop.worker.payments.handle_callbacks()
+    assert (await purchase.see())["status"] == "paid"
+
+
+@BOTH
+async def test_money_that_comes_too_late_goes_back(
+    organiser: Organiser,
+    shop: Shop,
+    clock: Clock,
+    superuser: asyncpg.Connection,
+    provider: str,
+) -> None:
+    show = await put_on(organiser)
+    slow = await shop.hold(show, [1, 2])
+    form = await slow.form(provider)
+    clock.forward(minutes=20)
+    await shop.worker.orders.expire(organiser.id, slow.id)
+    quick = await shop.buy(show, [2, 3])
+    await shop.providers.pay(form)
+    await shop.worker.payments.handle_callbacks()
+    seen = await slow.own()
+    assert seen["status"] == "expired"
+    assert [(r["reason"], r["status"]) for r in seen["refunds"]] == [("late_payment", "requested")]
+    assert (await ledger(superuser, slow))["buyers"] == -105000
+    await shop.worker.refunds.send(organiser.id, seen["refunds"][0]["id"])
+    assert (await slow.own())["refunds"][0]["status"] == "succeeded"
+    assert await ledger(superuser, slow) == {}, "nothing is left on any account"
+    assert (await quick.see())["status"] == "paid"
+
+
+async def test_paying_twice_keeps_the_tickets_and_returns_one_payment(
+    organiser: Organiser, shop: Shop
+) -> None:
+    purchase = await shop.hold(await put_on(organiser), [1])
+    one, other = await purchase.form("liqpay"), await purchase.form("monobank")
+    await shop.providers.pay(one)
+    await shop.providers.pay(other)
+    await shop.worker.payments.handle_callbacks()
+    seen = await purchase.own()
+    assert seen["status"] == "paid"
+    assert [refund["reason"] for refund in seen["refunds"]] == ["paid_twice"]
+    assert [line["ticket_status"] for line in seen["lines"]] == ["valid"]
+
+
+async def test_another_amount_than_asked_for_buys_nothing(
+    organiser: Organiser, shop: Shop, providers: Providers
+) -> None:
+    purchase = await shop.hold(await put_on(organiser), [1])
+    form = await purchase.form("monobank")
+    bank = providers.simulators.bank
+    bank.payments["monobank", form["url"].rpartition("/")[2]].amount_kop = 100
+    await shop.providers.pay(form)
+    await shop.worker.payments.handle_callbacks()
+    seen = await purchase.own()
+    assert (seen["status"], seen["refunds"][0]["reason"]) == ("awaiting_payment", "wrong_amount")
+    assert seen["refunds"][0]["tickets_kop"] == 100
+
+
+async def test_expiry_and_money_in_the_same_moment(
+    organiser: Organiser, shop: Shop, clock: Clock
+) -> None:
+    """Five orders whose time runs out exactly while their money arrives."""
+    show = await put_on(organiser)
+    purchases = [await shop.hold(show, [place]) for place in range(1, 6)]
+    for purchase in purchases:
+        await shop.providers.pay(await purchase.form("monobank"))
+    clock.forward(minutes=20)
+    await asyncio.gather(
+        shop.worker.payments.handle_callbacks(),
+        *(shop.worker.orders.expire(organiser.id, purchase.id) for purchase in purchases),
+        shop.worker.payments.handle_callbacks(),
+    )
+    assert {(await purchase.see())["status"] for purchase in purchases} == {"paid"}
+
+
 async def test_two_workers_never_work_on_the_same_callback(
     organiser: Organiser, shop: Shop, superuser: asyncpg.Connection
 ) -> None:

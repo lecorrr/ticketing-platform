@@ -6,26 +6,49 @@ has gone back by now, and that is compared with our books. For the comparison to
 one payment has at most one refund under way at a time.
 """
 
-from collections.abc import Callable, Sequence
-from datetime import datetime
+import logging
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ticketing.core import ledger
 from ticketing.core.access import Principal
 from ticketing.core.errors import (
     ConflictError,
     InvalidRequestError,
     NotFoundError,
+    ProviderRejectedError,
+    ProviderUnavailableError,
 )
+from ticketing.core.ledger import Booking
 from ticketing.core.orders import OrderStatus, become
-from ticketing.core.payments import RefundReason, RefundStatus
-from ticketing.db import orders, payments, people, places
-from ticketing.db.models import Order, Refund
+from ticketing.core.payments import PaymentReport, Provider, RefundReason, RefundStatus
+from ticketing.core.retry import backoff
+from ticketing.db import letters, orders, payments, people, places, receipts
+from ticketing.db.models import Order, Payment, Refund
 from ticketing.db.outbox import Topic, announce
 from ticketing.db.session import Database, violated
+from ticketing.providers.contract import PaymentProvider, RefundRequest
 from ticketing.store.live import LiveMap
+from ticketing.telemetry import Metrics
+
+log = logging.getLogger(__name__)
+
+_ASK_AGAIN = timedelta(minutes=1)
+_OPEN = frozenset({RefundStatus.REQUESTED, RefundStatus.SENT})
+
+
+@dataclass(frozen=True, slots=True)
+class _Attempt:
+    refund: Refund
+    payment: Payment
+    # It was sent before, and nobody knows how that ended.
+    in_doubt: bool
+    refunded_before_kop: int
 
 
 class RefundService:
@@ -33,11 +56,15 @@ class RefundService:
         self,
         *,
         database: Database,
+        providers: Mapping[Provider, PaymentProvider],
         live: LiveMap,
+        metrics: Metrics,
         clock: Callable[[], datetime],
     ) -> None:
         self._database = database
+        self._providers = providers
         self._live = live
+        self._metrics = metrics
         self._clock = clock
 
     async def request(
@@ -134,3 +161,125 @@ class RefundService:
             session, Topic.SEND_REFUND, organiser_id=order.organiser_id, object_id=refund.id
         )
         return refund, freed
+
+    async def send(self, organiser_id: UUID, refund_id: UUID) -> None:
+        """Bring one refund a step further. It can be called at any time and any number of times."""
+        attempt = await self._begin(organiser_id, refund_id)
+        if attempt is None:
+            return
+        refund, payment = attempt.refund, attempt.payment
+        provider = self._providers[Provider(payment.provider)]
+        try:
+            if attempt.in_doubt:
+                report = await provider.report(payment.id, payment.provider_ref)
+                if report is None:
+                    raise ProviderUnavailableError("the provider does not know the payment")
+                status = _found_in(report, refund, attempt.refunded_before_kop)
+            else:
+                status = None
+            if status is None:
+                status = await provider.refund(
+                    RefundRequest(
+                        refund_id=refund.id,
+                        payment_id=payment.id,
+                        provider_ref=payment.provider_ref or "",
+                        amount_kop=refund.tickets_kop + refund.fee_kop,
+                    )
+                )
+        except ProviderUnavailableError as error:
+            log.warning(
+                "a refund has no answer yet",
+                extra={"refund_id": refund.id, "problem": str(error)},
+            )
+            return
+        except ProviderRejectedError as error:
+            await self._finish(organiser_id, refund_id, RefundStatus.FAILED, str(error))
+            return
+        if status is not RefundStatus.SENT:
+            failure = "refused by the provider" if status is RefundStatus.FAILED else None
+            await self._finish(organiser_id, refund_id, status, failure)
+
+    async def _begin(self, organiser_id: UUID, refund_id: UUID) -> _Attempt | None:
+        """Write down that it is about to be sent, before it is. After a crash the next attempt
+        then knows that this one may have gone through."""
+        now = self._clock()
+        async with self._database.as_organiser(organiser_id) as session:
+            refund = await payments.find_refund(session, refund_id)
+            if refund is None:
+                return None
+            payment = await payments.find(session, refund.payment_id, lock=True)
+            refund = await payments.find_refund(session, refund_id, lock=True)
+            if refund is None or payment is None or RefundStatus(refund.status) not in _OPEN:
+                return None
+            in_doubt = refund.status == RefundStatus.SENT
+            if in_doubt and refund.next_attempt_at is not None and refund.next_attempt_at > now:
+                return None  # another worker is at it right now
+            if not in_doubt and await payments.another_in_flight(session, refund):
+                refund.next_attempt_at = now + _ASK_AGAIN
+                return None
+            refund.status = RefundStatus.SENT
+            refund.attempts += 1
+            wait = backoff(refund.attempts, first_s=60, longest_s=3600, jitter=lambda: 0)
+            refund.next_attempt_at = now + wait
+            before = await payments.refunded_before(session, refund)
+            return _Attempt(refund, payment, in_doubt, before)
+
+    async def _finish(
+        self, organiser_id: UUID, refund_id: UUID, status: RefundStatus, failure: str | None
+    ) -> None:
+        async with self._database.as_organiser(organiser_id) as session:
+            refund = await payments.find_refund(session, refund_id, lock=True)
+            if refund is None or RefundStatus(refund.status) not in _OPEN:
+                return
+            payment = await payments.find(session, refund.payment_id)
+            order = await orders.find(session, refund.order_id)
+            if payment is None or order is None:
+                raise RuntimeError(f"refund {refund_id} has lost its payment")
+            refund.status = status
+            refund.failure = failure
+            refund.next_attempt_at = None
+            self._metrics.refunds.labels(payment.provider, status).inc()
+            if status is RefundStatus.FAILED:
+                # Somebody is owed money and no program can help. The alert goes to a person.
+                log.error("a refund failed", extra={"refund_id": refund_id, "problem": failure})
+                return
+            refund.succeeded_at = self._clock()
+            await self._book(session, order, payment, refund)
+            await letters.write(session, "refunded", organiser_id=organiser_id, about_id=refund.id)
+            if refund.places:
+                await receipts.ask_for(
+                    session, organiser_id=organiser_id, order_id=order.id, refund_id=refund.id
+                )
+
+    async def _book(
+        self, session: AsyncSession, order: Order, payment: Payment, refund: Refund
+    ) -> None:
+        provider = Provider(payment.provider)
+        amount = refund.tickets_kop + refund.fee_kop
+        kind, entries = (
+            (
+                Booking.REFUND,
+                ledger.refund(provider, tickets_kop=refund.tickets_kop, fee_kop=refund.fee_kop),
+            )
+            if refund.places
+            else (Booking.UNMATCHED_REFUND, ledger.unmatched_refund(provider, amount))
+        )
+        await payments.book(
+            session,
+            kind,
+            entries,
+            payment=payment,
+            event_id=order.event_id,
+            refund_id=refund.id,
+        )
+
+
+def _found_in(report: PaymentReport, refund: Refund, before_kop: int) -> RefundStatus | None:
+    """What a provider's report says about our refund; None if it never arrived there."""
+    for seen in report.refunds:
+        if seen.refund_id == refund.id:
+            return seen.status
+    if report.refunds and all(seen.refund_id is not None for seen in report.refunds):
+        return None  # this provider names refunds, and ours is not among them
+    amount = refund.tickets_kop + refund.fee_kop
+    return RefundStatus.SUCCEEDED if report.refunded_kop >= before_kop + amount else None

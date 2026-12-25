@@ -108,10 +108,39 @@ async def refund_by_key(session: AsyncSession, order_id: UUID, key: UUID) -> Ref
     )
 
 
+async def find_refund(
+    session: AsyncSession, refund_id: UUID, *, lock: bool = False
+) -> Refund | None:
+    return await session.get(Refund, refund_id, with_for_update=lock, populate_existing=lock)
+
+
 async def refunds_of(session: AsyncSession, order_id: UUID) -> list[Refund]:
     return list(
         await session.scalars(select(Refund).where(Refund.order_id == order_id).order_by(Refund.id))
     )
+
+
+async def another_in_flight(session: AsyncSession, refund: Refund) -> bool:
+    found = await session.scalar(
+        select(Refund.id).where(
+            Refund.payment_id == refund.payment_id,
+            Refund.status == "sent",
+            Refund.id != refund.id,
+        )
+    )
+    return found is not None
+
+
+async def refunded_before(session: AsyncSession, refund: Refund) -> int:
+    """What other refunds of the same payment have given back, by our books."""
+    total = await session.scalar(
+        select(func.coalesce(func.sum(Refund.amount_kop), 0)).where(
+            Refund.payment_id == refund.payment_id,
+            Refund.status == "succeeded",
+            Refund.id != refund.id,
+        )
+    )
+    return int(total or 0)
 
 
 async def book(

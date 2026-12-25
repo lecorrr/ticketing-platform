@@ -98,6 +98,12 @@ class Metrics:
             ["outcome"],
             registry=self.registry,
         )
+        self.refunds = Counter(
+            "ticketing_refunds_total",
+            "Refunds that got an answer",
+            ["provider", "status"],
+            registry=self.registry,
+        )
         self.callbacks = Counter(
             "ticketing_callbacks_total",
             "Callbacks from payment providers",

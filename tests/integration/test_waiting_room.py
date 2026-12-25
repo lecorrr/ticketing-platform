@@ -10,6 +10,7 @@ import pytest
 
 from tests.support.clock import Clock
 from tests.support.people import Organiser
+from tests.support.sales import Shop
 from tests.support.shows import Show, order, put_on
 from ticketing.container import Container
 
@@ -162,3 +163,30 @@ async def test_a_stranger_has_no_place_in_the_line(
     plain = await put_on(organiser)
     refused = await api.post(f"/v1/events/{plain.id}/queue")
     assert refused.status_code == 409
+
+
+async def test_late_money_for_an_order_whose_pass_is_in_use_again(
+    organiser: Organiser,
+    shop: Shop,
+    web: Container,
+    clock: Clock,
+    superuser: asyncpg.Connection,
+) -> None:
+    """The hold ran out, the visitor bought other places with the same pass, and then the money
+    for the first ones came."""
+    show = await _show(organiser, clock)
+    clock.forward(minutes=30)
+    visitor = (await _join(web, show, 1))[0]
+    visitor_pass = (await _ask(shop.api, show, visitor))["visitor_pass"]
+    first = await shop.hold(show, [1], visitor_pass=visitor_pass)
+    form = await first.form("monobank")
+    # With a hold shorter than the ten minutes a pass is good for.
+    await superuser.execute(
+        "UPDATE orders SET hold_expires_at = $2 WHERE id = $1", first.id, clock()
+    )
+    assert await shop.worker.orders.expire(organiser.id, first.id)
+    second = await shop.hold(show, [2], visitor_pass=visitor_pass)
+    await shop.providers.pay(form)
+    await shop.worker.payments.handle_callbacks()
+    assert (await first.see())["status"] == "paid"
+    assert (await second.see())["status"] == "reserved"
