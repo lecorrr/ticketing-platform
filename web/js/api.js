@@ -1,6 +1,7 @@
 // Talks to the API. Anything but success becomes a Problem that carries the API's own code.
 
-const TRIES = 8;
+// A minute and a half when the shop is full. The visitor reads that we go on trying.
+const TRIES = 20;
 
 export class Problem extends Error {
   constructor(status, body) {

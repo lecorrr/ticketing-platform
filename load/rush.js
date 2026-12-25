@@ -15,6 +15,8 @@ const BUYERS = Number(__ENV.BUYERS);
 const WITHIN_S = Number(__ENV.WITHIN_S);
 const WAITING_ROOM = __ENV.WAITING_ROOM === "1";
 
+// As often as the page (web/js/api.js), which a test compares.
+const TRIES = 20;
 // From the press of the button until the places are held, coming back when told to included.
 const toHold = new Trend("to_hold", true);
 const inLine = new Trend("in_line", true); // from joining the waiting room to being let in
@@ -24,6 +26,8 @@ for (const name of ["bought", "seat_gone", "sold_out", "declined", "gave_up", "r
   outcomes[name] = new Counter(`buyers_${name}`);
 }
 const failures = new Counter("server_errors");
+const noAnswers = new Counter("no_answers");
+const sentAway = new Counter("sent_away");
 const comeBack = new Counter("told_to_come_back"); // requests that got "busy, in a few seconds"
 
 export const options = {
@@ -56,18 +60,22 @@ function ask(method, path, body, headers, name) {
     tags: { name },
     timeout: "20s",
   };
-  // The page, too, comes back by itself when it is told to.
-  for (let attempt = 0; ; attempt += 1) {
+  // As the page does: it comes back when it is told to, and when a connection breaks.
+  for (let attempt = 1; ; attempt += 1) {
     const answer = http.request(method, `${SHOP}${path}`, body && JSON.stringify(body), params);
-    if (answer.status === 503 && attempt < 20 && answer.json("code") === "busy") {
-      comeBack.add(1);
-      sleep(Number(answer.headers["Retry-After"]));
-      continue;
+    const isLost = answer.status === 0;
+    const isBusy = answer.status === 503 && answer.json("code") === "busy";
+    if (!isLost && !isBusy) {
+      if (answer.status >= 500) failures.add(1);
+      return answer;
     }
-    if (answer.status === 0 || answer.status >= 500) {
-      failures.add(1, { name, status: answer.status });
+    if (isLost) noAnswers.add(1);
+    if (attempt === TRIES) {
+      sentAway.add(1);
+      return answer;
     }
-    return answer;
+    if (isBusy) comeBack.add(1);
+    sleep(isBusy ? Number(answer.headers["Retry-After"]) : 2);
   }
 }
 

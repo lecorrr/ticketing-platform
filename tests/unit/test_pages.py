@@ -26,3 +26,9 @@ def test_the_pages_have_nothing_that_the_security_policy_would_stop() -> None:
         assert not re.search(r"<script(?![^>]*\ssrc=)", source), page.name
         assert "//" not in re.sub(r"<!--.*?-->", "", source, flags=re.DOTALL), page.name
     assert "innerHTML" not in SCRIPTS + TEXTS
+
+
+def test_the_crowd_of_the_load_test_is_as_patient_as_the_page() -> None:
+    crowd = (WEB.parent / "load" / "rush.js").read_text()
+    tries = re.compile(r"^const TRIES = (\d+);", re.MULTILINE)
+    assert tries.findall(crowd) == tries.findall(SCRIPTS) != []

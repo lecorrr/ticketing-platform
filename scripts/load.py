@@ -134,7 +134,9 @@ def report(event: str, seen: dict[str, Any]) -> None:
     rate = seen["http_reqs"]["values"]["rate"]
     print(f"\nrequests a second, on average   {rate:.0f}")
     print(f"errors of the server            {count('server_errors')}")
+    print(f"no answer, and sent again       {count('no_answers')}")
     print(f"told to come back in seconds    {count('told_to_come_back')}")
+    print(f"told so until they gave up      {count('sent_away')}")
     for name in ("bought", "seat_gone", "sold_out", "declined", "gave_up", "refused", "broken"):
         print(f"buyers: {name:23} {count(f'buyers_{name}')}")
     print(f"buyers that never got to start  {count('dropped_iterations')}")
