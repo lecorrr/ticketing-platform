@@ -1,0 +1,80 @@
+# The only way in from outside. SITE_ADDRESS is ":8080" on a laptop; with a domain name there,
+# Caddy fetches a certificate for it and answers on 443.
+{
+	admin off
+	metrics
+	log {
+		format json
+		level WARN
+	}
+	servers {
+		# Whom to believe about the visitor's address: nobody, unless a CDN or another proxy
+		# stands in front of this one. Limits are per address, so a wrong entry here disables them.
+		trusted_proxies static {$PROXIES_IN_FRONT:127.0.0.1/32}
+	}
+}
+
+# The pages in web/.
+(pages) {
+	root * /srv/web
+	file_server
+	header {
+		# The pay button sends a form to LiqPay's page.
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self' {$PAY_PAGE_ORIGIN:https://www.liqpay.ua https://*.liqpay.ua}; base-uri 'none'; frame-ancestors 'none'"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# Browsers keep them and ask whether they are still good, so a new version is seen at once.
+		Cache-Control no-cache
+		-Server
+	}
+	@fonts path /fonts/*
+	header @fonts Cache-Control "public, max-age=31536000, immutable"
+}
+
+{$SITE_ADDRESS::8080} {
+	encode zstd gzip
+
+	@program path /v1/* /health/ready
+	handle @program {
+		reverse_proxy {
+			# Asks Docker which instances there are, so a deploy needs no change here.
+			dynamic a {
+				name api
+				port 8000
+				refresh 1s
+			}
+			lb_policy least_conn
+			# An instance that is just stopping refuses the connection; the next one takes over.
+			lb_try_duration 5s
+			lb_try_interval 100ms
+			fail_duration 3s
+			# Only this, whatever the visitor sent. The program believes it.
+			header_up X-Forwarded-For {client_ip}
+			# Seat maps are streams: every line goes out at once.
+			flush_interval -1
+			transport http {
+				dial_timeout 1s
+				response_header_timeout 30s
+				# Less than the four seconds that an instance goes on answering when it is told to
+				# stop (LEAVING_S in commands.py): it never closes one that is about to be used.
+				keepalive 2s
+			}
+		}
+	}
+
+	handle {
+		import pages
+	}
+
+	handle_errors 404 {
+		rewrite * /404.html
+		import pages
+	}
+}
+
+# For Prometheus, inside the network only.
+:9180 {
+	metrics
+}

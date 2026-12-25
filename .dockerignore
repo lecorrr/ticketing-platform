@@ -1,0 +1,12 @@
+# Only what the Dockerfile copies. Everything else stays out of the build context, secrets first.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src
+!simulators
+!web
+!deploy/caddy
+**/__pycache__
+**/*.pyc
