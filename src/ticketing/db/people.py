@@ -1,10 +1,11 @@
 """Statements about organisers, their staff and their sessions."""
 
+from collections.abc import Collection
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, insert, select, text, update
+from sqlalchemy import delete, insert, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ticketing.db.models import (
@@ -31,6 +32,27 @@ async def staff_member(
     session: AsyncSession, staff_id: UUID, *, lock: bool = False
 ) -> Staff | None:
     return await session.get(Staff, staff_id, with_for_update=lock)
+
+
+async def all_staff(session: AsyncSession) -> list[Staff]:
+    return list(await session.scalars(select(Staff).order_by(Staff.name, Staff.id)))
+
+
+async def lock_staff(session: AsyncSession, staff_ids: Collection[UUID]) -> dict[UUID, Staff]:
+    """Always in the same order, so that two people who change each other do not wait for ever."""
+    found = await session.scalars(
+        select(Staff).where(Staff.id.in_(staff_ids)).order_by(Staff.id).with_for_update()
+    )
+    return {staff.id: staff for staff in found}
+
+
+async def session_goes_on(session: AsyncSession, session_id: UUID, *, now: datetime) -> bool:
+    query = select(StaffSession.id).where(
+        StaffSession.id == session_id,
+        StaffSession.ended_at.is_(None),
+        StaffSession.expires_at > now,
+    )
+    return await session.scalar(query) is not None
 
 
 async def end_sessions(
@@ -119,3 +141,12 @@ async def record(
             details=details or {},
         )
     )
+
+
+async def audit_page(
+    session: AsyncSession, *, before: tuple[datetime, int] | None, how_many: int
+) -> list[AuditEntry]:
+    query = select(AuditEntry).order_by(AuditEntry.at.desc(), AuditEntry.id.desc()).limit(how_many)
+    if before is not None:
+        query = query.where(tuple_(AuditEntry.at, AuditEntry.id) < before)
+    return list(await session.scalars(query))

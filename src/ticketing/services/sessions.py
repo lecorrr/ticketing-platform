@@ -143,6 +143,13 @@ class SessionService:
                     return await self._tokens_for(session, staff, row, now)
         raise AuthenticationError("this session is over; sign in again")
 
+    async def refuse_ended(self, principal: Principal) -> None:
+        """An access token is good until it runs out, whatever has happened to the session since.
+        What moves money or gives access does not rely on that."""
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            if not await people.session_goes_on(session, principal.session_id, now=self._clock()):
+                raise AuthenticationError("this session is over; sign in again")
+
     async def sign_out(self, principal: Principal) -> None:
         async with self._database.as_organiser(principal.organiser_id) as session:
             await people.end_session(

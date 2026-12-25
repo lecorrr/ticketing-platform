@@ -10,9 +10,11 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ticketing.container import Container
-from ticketing.core.access import Principal
+from ticketing.core.access import FRESH_SECOND_FACTOR, Permission, Principal
 from ticketing.core.errors import (
     AuthenticationError,
+    PermissionDeniedError,
+    SecondFactorNeededError,
 )
 
 _bearer = HTTPBearer(auto_error=False, description="A staff member's access token")
@@ -45,3 +47,23 @@ async def signed_in(
 
 
 SignedInStaff = Annotated[Principal, Depends(signed_in)]
+
+
+class Allowed:
+    """The rule of a route: the caller is signed in and their role has this permission.
+
+    A test walks over all routes and reads `permission` from this object, so a route without a
+    rule does not get past the pipeline.
+    """
+
+    def __init__(self, permission: Permission) -> None:
+        self.permission = permission
+
+    async def __call__(self, principal: SignedInStaff, container: Wired) -> Principal:
+        if not principal.may(self.permission):
+            raise PermissionDeniedError(f"your role does not have {self.permission.value}")
+        if self.permission in FRESH_SECOND_FACTOR:
+            if not principal.second_factor_fresh(container.clock()):
+                raise SecondFactorNeededError("give a code from your authenticator app first")
+            await container.sessions.refuse_ended(principal)
+        return principal

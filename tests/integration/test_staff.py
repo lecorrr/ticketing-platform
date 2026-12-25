@@ -1,11 +1,16 @@
+import asyncio
 from uuid import UUID, uuid4
 
+import asyncpg
 import httpx
 import pytest
 
+from tests.integration.conftest import NewOrganiser
 from tests.support.clock import Clock
 from tests.support.people import PASSWORD, Organiser
 from ticketing.container import Container
+from ticketing.core.access import Role
+from ticketing.core.errors import ConflictError, NotFoundError
 from ticketing.security import totp
 
 
@@ -77,6 +82,81 @@ def _secret_from(link: str) -> bytes:
     return base64.b32decode(key + "=" * (-len(key) % 8))
 
 
+async def test_a_second_factor_is_set_up_once_and_only_by_who_knows_the_password(
+    worker: Container, api: httpx.AsyncClient, clock: Clock
+) -> None:
+    email = f"{uuid4().hex}@example.com"
+    await _join(worker, api, email)
+    other, headers = _bearer(await _sign_in(api, email)), _bearer(await _sign_in(api, email))
+
+    async def post(path: str, body: dict[str, str]) -> tuple[int, str]:
+        await worker.redis.flushdb()  # so many tries are too many; that has a test of its own
+        answer = await api.post(f"/v1/staff/second-factor{path}", json=body, headers=headers)
+        return answer.status_code, answer.json().get("detail", "")
+
+    assert await post("/confirm", {"code": "123456"}) == (
+        409,
+        "there is no second factor waiting to be confirmed",
+    )
+    assert await post("/code", {"code": "123456"}) == (409, "set up a second factor first")
+    assert await post("", {"password": "not the password"}) == (403, "wrong password")
+    link = await api.post("/v1/staff/second-factor", json={"password": PASSWORD}, headers=headers)
+    secret = _secret_from(link.json()["otpauth_url"])
+    step = int(clock().timestamp()) // totp.STEP_S
+    assert await post("/confirm", {"code": totp.code_at(secret, step + 50)}) == (
+        422,
+        "this code is wrong; check the phone's clock",
+    )
+    assert (await post("/confirm", {"code": totp.code_at(secret, step)}))[0] == 200
+    assert await post("", {"password": PASSWORD}) == (409, "there is a second factor already")
+
+    managing = await api.get("/v1/staff/members", headers=headers)
+    assert managing.json()["code"] == "second_factor_needed", "this token is from before the code"
+    clock.forward(seconds=totp.STEP_S)
+    again = await api.post(
+        "/v1/staff/second-factor/code",
+        json={"code": totp.code_at(secret, step + 1)},
+        headers=headers,
+    )
+    assert again.json()["second_factor_fresh"] is True
+    assert (await api.get("/v1/staff/members", headers=_bearer(again))).status_code == 200
+    # Somebody else who had signed in with the password alone is out.
+    refused = await api.post(
+        "/v1/staff/second-factor/code",
+        json={"code": totp.code_at(secret, step + 2)},
+        headers=other,
+    )
+    assert refused.status_code == 401
+
+
+async def test_a_code_counts_for_ten_minutes_also_with_a_token_that_was_renewed_since(
+    worker: Container, api: httpx.AsyncClient, clock: Clock
+) -> None:
+    email = f"{uuid4().hex}@example.com"
+    await _join(worker, api, email)
+    headers = _bearer(await _sign_in(api, email))
+    link = await api.post("/v1/staff/second-factor", json={"password": PASSWORD}, headers=headers)
+    code = totp.code_at(
+        _secret_from(link.json()["otpauth_url"]), int(clock().timestamp()) // totp.STEP_S
+    )
+    given = await api.post("/v1/staff/second-factor/confirm", json={"code": code}, headers=headers)
+    clock.forward(seconds=totp.STEP_S)
+    recovery = given.json()["recovery_codes"][0]
+    tokens = await _sign_in(api, email, code=recovery)
+
+    clock.forward(minutes=6)
+    renewed = await api.post(
+        "/v1/staff/refresh", json={"refresh_token": tokens.json()["refresh_token"]}
+    )
+    assert renewed.json()["second_factor_fresh"] is True
+    assert (await api.get("/v1/staff/members", headers=_bearer(renewed))).status_code == 200
+    clock.forward(minutes=5)
+    me = await api.get("/v1/staff/me", headers=_bearer(renewed))
+    assert (me.status_code, me.json()["second_factor_fresh"]) == (200, False)
+    refused = await api.get("/v1/staff/members", headers=_bearer(renewed))
+    assert (refused.status_code, refused.json()["code"]) == (403, "second_factor_needed")
+
+
 async def test_signing_out_ends_the_session(worker: Container, api: httpx.AsyncClient) -> None:
     email = f"{uuid4().hex}@example.com"
     await _join(worker, api, email)
@@ -84,6 +164,48 @@ async def test_signing_out_ends_the_session(worker: Container, api: httpx.AsyncC
     assert (await api.post("/v1/staff/sign-out", headers=_bearer(tokens))).status_code == 204
     refresh = {"refresh_token": tokens.json()["refresh_token"]}
     assert (await api.post("/v1/staff/refresh", json=refresh)).status_code == 401
+
+
+async def test_a_disabled_colleague_does_not_get_back_in(
+    worker: Container, api: httpx.AsyncClient, superuser: asyncpg.Connection
+) -> None:
+    email = f"{uuid4().hex}@example.com"
+    await _join(worker, api, email)
+    tokens = await _sign_in(api, email)
+    await superuser.execute("UPDATE staff SET disabled_at = now() WHERE email = $1", email)
+    refresh = {"refresh_token": tokens.json()["refresh_token"]}
+    assert (await api.post("/v1/staff/refresh", json=refresh)).status_code == 401
+    assert (await _sign_in(api, email)).status_code == 401
+    with pytest.raises(NotFoundError, match="nobody has an account"):
+        await worker.accounts.reset_access(email)
+
+
+async def test_an_owner_without_colleagues_is_let_in_again_by_the_platform(
+    worker: Container, api: httpx.AsyncClient
+) -> None:
+    email = f"{uuid4().hex}@example.com"
+    await _join(worker, api, email)
+    tokens = await _sign_in(api, email)
+    invitation = await worker.accounts.reset_access(f" {email.upper()} ")
+    refresh = {"refresh_token": tokens.json()["refresh_token"]}
+    assert (await api.post("/v1/staff/refresh", json=refresh)).status_code == 401
+    assert (await _sign_in(api, email)).status_code == 401, "the old password still works"
+    accept = {"invitation": invitation, "password": PASSWORD}
+    assert (await api.post("/v1/staff/invitations/accept", json=accept)).status_code == 204
+    assert (await _sign_in(api, email)).status_code == 200
+    with pytest.raises(NotFoundError, match="nobody has an account"):
+        await worker.accounts.reset_access("nobody@example.com")
+
+
+async def test_an_address_has_one_account(organiser: Organiser, worker: Container) -> None:
+    person = {"email": f"{uuid4().hex}@example.com", "name": "Taras", "role": "door"}
+    assert (await organiser.owner.post("/v1/staff/members", person)).status_code == 201
+    again = await organiser.owner.post("/v1/staff/members", person)
+    assert (again.status_code, again.json()["code"]) == (409, "conflict")
+    with pytest.raises(ConflictError, match="has an account already"):
+        await worker.accounts.create_organiser(
+            organiser_id=uuid4(), name="X", fee_bps=0, email=person["email"], owner="Taras"
+        )
 
 
 @pytest.mark.parametrize("invitation", ["", "x", "%%%.x", "AAAA.AAAA", "a" * 43 + "." + "b" * 43])
@@ -151,6 +273,57 @@ async def test_weak_passwords_are_refused(
     )
     assert refused.status_code == 422
     assert why in refused.json()["detail"]
+
+
+async def test_an_owner_manages_colleagues_and_every_step_is_logged(organiser: Organiser) -> None:
+    owner = organiser.owner
+    invited = await owner.post(
+        "/v1/staff/members",
+        {"email": f"{uuid4().hex}@example.com", "name": "Taras", "role": "door"},
+    )
+    assert invited.status_code == 201, invited.text
+    staff_id = invited.json()["id"]
+    changed = await owner.call(
+        "PUT", f"/v1/staff/members/{staff_id}/role", json={"role": "finance"}
+    )
+    assert changed.status_code == 204
+    assert (await owner.call("DELETE", f"/v1/staff/members/{staff_id}")).status_code == 204
+    members = {row["id"]: row for row in (await owner.get("/v1/staff/members")).json()}
+    assert members[staff_id]["role"] == "finance"
+    assert members[staff_id]["disabled"] is True
+
+    page = (await owner.get("/v1/staff/audit", params={"limit": 2})).json()
+    assert [line["action"] for line in page["items"]] == ["staff_disabled", "role_changed"]
+    rest = (await owner.get("/v1/staff/audit", params={"cursor": page["next_cursor"]})).json()
+    assert [line["action"] for line in rest["items"]] == ["staff_invited"]
+
+
+async def test_nobody_changes_their_own_access(organiser: Organiser) -> None:
+    own = f"/v1/staff/members/{organiser.owner.principal.staff_id}"
+    refused = await organiser.owner.call("PUT", f"{own}/role", json={"role": "door"})
+    assert refused.status_code == 409
+    assert (await organiser.owner.call("DELETE", own)).status_code == 409
+
+
+async def test_two_owners_who_disable_each_other_do_not_leave_nobody(
+    new_organiser: NewOrganiser,
+) -> None:
+    async def both() -> list[int]:
+        organiser = await new_organiser()
+        first, second = organiser.owner, await organiser.member(Role.OWNER)
+        answers = await asyncio.gather(
+            first.call("DELETE", f"/v1/staff/members/{second.principal.staff_id}"),
+            second.call("DELETE", f"/v1/staff/members/{first.principal.staff_id}"),
+        )
+        return sorted(answer.status_code for answer in answers)
+
+    assert [await both() for _ in range(10)] == [[204, 401]] * 10
+
+
+async def test_managing_staff_needs_a_fresh_second_factor(organiser: Organiser) -> None:
+    stale = await organiser.member(Role.OWNER, fresh=False)
+    refused = await stale.get("/v1/staff/members")
+    assert (refused.status_code, refused.json()["code"]) == (403, "second_factor_needed")
 
 
 async def test_an_access_token_runs_out(organiser: Organiser, clock: Clock) -> None:

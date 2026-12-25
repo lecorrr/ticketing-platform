@@ -23,6 +23,12 @@ class PermissionDeniedError(TicketingError):
     code = "forbidden"
 
 
+class SecondFactorNeededError(PermissionDeniedError):
+    """The action moves money or cannot be undone, and the session has no fresh second factor."""
+
+    code = "second_factor_needed"
+
+
 class NotFoundError(TicketingError):
     code = "not_found"
 
