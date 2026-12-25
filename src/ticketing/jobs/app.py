@@ -73,8 +73,9 @@ def create_celery(broker_url: str | None, handle: Handler | None = None) -> Cele
         # Two uses of short-lived queues that RabbitMQ is about to stop supporting.
         worker_enable_remote_control=False,
         worker_send_task_events=False,
-        # A process that has grown this large is replaced between two tasks.
-        worker_max_memory_per_child=400_000,
+        # In kilobytes. A process that has ever been this large is replaced between two tasks.
+        # They need 130 to 160 MB, a third of it shared, and compose.yaml has room for this.
+        worker_max_memory_per_child=200_000,
         worker_proc_alive_timeout=30,
         timezone="Europe/Kyiv",
         beat_schedule={
