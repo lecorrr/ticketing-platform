@@ -69,6 +69,13 @@ const uk = {
   cancelled: "Замовлення скасовано.",
   refunded: "Гроші повернуто на картку, з якої платили.",
   backToEvent: "До зали",
+  invitationTitle: "Ласкаво просимо",
+  invitationHint: "Придумайте пароль: щонайменше 15 символів, краще кілька слів.",
+  password: "Пароль",
+  show: "Показати",
+  save: "Зберегти пароль",
+  invitationDone: "Пароль збережено. Тепер увійдіть і підключіть другий фактор.",
+  invitationOld: "Запрошення застаріло або вже використане. Попросіть нове.",
 };
 
 const en = {
@@ -138,6 +145,13 @@ const en = {
   cancelled: "The order was cancelled.",
   refunded: "The money went back to the card that paid.",
   backToEvent: "Back to the hall",
+  invitationTitle: "Welcome",
+  invitationHint: "Choose a password: at least 15 characters, a few words are best.",
+  password: "Password",
+  show: "Show",
+  save: "Save the password",
+  invitationDone: "The password is saved. Now sign in and set up the second factor.",
+  invitationOld: "The invitation has run out or was used. Ask for a new one.",
 };
 
 const TEXTS = { uk, en };
