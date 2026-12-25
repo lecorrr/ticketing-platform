@@ -15,12 +15,21 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      # It changes together with requires-python and uv.lock.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: docker-compose
     directory: /
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      # It does not start on the files of the version before. The pipeline cannot notice, because
+      # there every database begins empty.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
