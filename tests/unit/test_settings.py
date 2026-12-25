@@ -4,6 +4,7 @@ import pytest
 
 from tests.support.processes import KEY
 from ticketing import config
+from ticketing.container import Container
 from ticketing.core.errors import ConfigError
 from ticketing.core.payments import Provider
 
@@ -73,3 +74,13 @@ def test_secrets_do_not_show_when_settings_are_printed(monkeypatch: pytest.Monke
     monkeypatch.setenv("CHECKBOX_LICENSE_KEY", "secret-1")
     monkeypatch.setenv("CHECKBOX_PIN_CODE", "secret-2")
     assert "secret-" not in repr(config.load(config.CheckboxSettings))
+
+
+def test_test_keys_are_refused_where_tickets_are_real(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TICKETING_PAYMENT_PROVIDERS", "liqpay")
+    monkeypatch.setenv("LIQPAY_PUBLIC_KEY", "sandbox_i00000000000")
+    monkeypatch.setenv("LIQPAY_PRIVATE_KEY", "sandbox_x")
+    with pytest.raises(ConfigError, match="LIQPAY_PUBLIC_KEY is a test key"):
+        _ = Container(config.load(config.Settings)).providers
+    monkeypatch.setenv("TICKETING_ENVIRONMENT", "staging")
+    assert Provider.LIQPAY in Container(config.load(config.Settings)).providers

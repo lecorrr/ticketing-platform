@@ -5,7 +5,9 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 from opentelemetry import trace
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
@@ -43,6 +45,10 @@ class JsonLines(logging.Formatter):
 def trace_queries(engine: Engine) -> None:
     """Statements with placeholders; the values stay out of the trace."""
     SQLAlchemyInstrumentor().instrument(engine=engine)
+
+
+def trace_requests(client: httpx.AsyncClient) -> None:
+    HTTPXClientInstrumentor.instrument_client(client)
 
 
 def trace_parent() -> str | None:

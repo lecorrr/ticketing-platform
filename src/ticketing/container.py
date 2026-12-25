@@ -9,8 +9,14 @@ from functools import cached_property
 import httpx
 from redis.asyncio import Redis
 
-from ticketing import config
+from ticketing import __version__, config
+from ticketing.core.errors import ConfigError
+from ticketing.core.payments import Provider
 from ticketing.db.session import Database
+from ticketing.providers.contract import PaymentProvider
+from ticketing.providers.http import ProviderHttp
+from ticketing.providers.liqpay import LiqPay
+from ticketing.providers.monobank import Monobank
 from ticketing.security.keys import KeyRing
 from ticketing.security.passwords import Passwords
 from ticketing.security.seal import SecretBox
@@ -26,7 +32,7 @@ from ticketing.store.client import open_redis
 from ticketing.store.limits import Limiter
 from ticketing.store.live import LiveMap
 from ticketing.store.waiting_room import WaitingRoom
-from ticketing.telemetry import Metrics, trace_queries
+from ticketing.telemetry import Metrics, trace_queries, trace_requests
 
 
 def utc_now() -> datetime:
@@ -58,6 +64,8 @@ class Container:
     async def close(self) -> None:
         """Close what was opened, and only that."""
         opened = vars(self)
+        if "http" in opened:
+            await self.http.aclose()
         if "redis" in opened:
             await self.redis.aclose()
         if "database" in opened:
@@ -73,6 +81,43 @@ class Container:
     @cached_property
     def redis(self) -> Redis:
         return open_redis(str(self.settings.redis_url))
+
+    @cached_property
+    def http(self) -> httpx.AsyncClient:
+        """Redirects are not followed: a provider that sends us elsewhere is not our provider."""
+        client = httpx.AsyncClient(
+            transport=self._transport,
+            limits=httpx.Limits(max_connections=50, max_keepalive_connections=10),
+            headers={"user-agent": f"ticketing-platform/{__version__}"},
+        )
+        if self.traced:
+            trace_requests(client)
+        return client
+
+    @cached_property
+    def providers(self) -> dict[Provider, PaymentProvider]:
+        if not self.settings.payment_providers:
+            raise ConfigError("TICKETING_PAYMENT_PROVIDERS names no provider")
+        return {name: self._provider(name) for name in self.settings.payment_providers}
+
+    def _provider(self, name: Provider) -> PaymentProvider:
+        http = ProviderHttp(name, self.http, self.metrics)
+        if name is Provider.LIQPAY:
+            liqpay = config.load(config.LiqPaySettings)
+            production = self.settings.environment == "production"
+            if production and liqpay.public_key.startswith("sandbox_"):
+                raise ConfigError(
+                    "LIQPAY_PUBLIC_KEY is a test key; anybody could buy tickets for nothing"
+                )
+            return LiqPay(
+                http,
+                public_key=liqpay.public_key,
+                private_key=liqpay.private_key.get_secret_value(),
+                base_url=liqpay.base_url,
+                page_url=liqpay.page_url,
+            )
+        monobank = config.load(config.MonobankSettings)
+        return Monobank(http, token=monobank.token.get_secret_value(), base_url=monobank.base_url)
 
     @cached_property
     def limiter(self) -> Limiter:
