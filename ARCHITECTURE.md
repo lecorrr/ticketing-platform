@@ -59,7 +59,7 @@ flowchart LR
 
 Beside the package: `web` (the shop's pages, plain JavaScript without a build step), `simulators` (LiqPay,
 monobank and Checkbox with their bad habits, and the demo's data), `deploy` (configuration of everything
-that is not ours), `scripts` (operation, load, drills), `perf` (a database full of orders).
+that is not ours), `scripts` (operation, load, drills), `perf` (a database with 285,600 orders).
 
 ## How a seat is sold
 
@@ -119,13 +119,14 @@ provider is asked how much has gone back, and that is compared with the books fi
   It is a hint; the browser looks at the whole again whenever it may have missed something.
 - **Refusing early.** A web process works on 40 requests at a time. Whoever comes on top of that is told
   at once to come back in a few seconds, first those who only look, last those who already hold places. The
-  page does that by itself. Without this, everybody waited and a third of them got errors.
+  page does that by itself. Without this, everybody waited and a third of them got errors
+  ([load test](docs/load-test.md)).
 
 ## Where data lives
 
 | Store | What | Why there | If it is lost |
 |---|---|---|---|
-| PostgreSQL | Everything that matters, the outbox and the audit log included | Transactions, constraints, separation of organisers by the database itself | At most about a minute is missing |
+| PostgreSQL | Everything that matters, the outbox and the audit log included | Transactions, constraints, separation of organisers by the database itself | [Restore](docs/runbook.md#restore): at most about a minute is missing |
 | Redis | Limits, waiting room, news for seat maps | Fast, and forgets by itself | Visitors join the line again. Without Redis people can look, but not buy or sign in |
 | RabbitMQ | "Look at payment X" | Hands work to whoever is free, notices when somebody dies over it | Sweeps find all work again in the database, within 5 seconds to a minute |
 
@@ -153,6 +154,7 @@ the audit log 24 months. The last two are partitioned, so forgetting is dropping
 | A new version does not start | nothing | The old one goes on; the deploy stops and says why |
 | Somebody destroys data with a wrong statement | depends on the statement | The state before is brought back beside the running database, and the wrecked rows are copied over |
 
+[docs/drills.md](docs/drills.md) shows most of these happening during a sale.
 
 ## Threat model
 
@@ -220,10 +222,13 @@ Accepted:
 - **Two providers, chosen by the buyer.** When one is down, the shop is not.
 - **PgBouncer in transaction mode.** Processes come and go with every deploy; PostgreSQL sees 20 connections
   per role. Therefore nothing is ever set on a session, only in a transaction.
-- **SQLAlchemy without magic.** No relationships, no lazy loading, no autoflush. Every statement stands in `db`.
+- **SQLAlchemy without magic.** No relationships, no lazy loading, no autoflush. Every statement stands in `db`,
+  and the plans of those that visitors, organisers and sweeps wait for have been read on a database with
+  285,600 orders ([load test](docs/load-test.md#query-plans)).
 - **Every migration leaves the version before it working.** That is what makes a deploy without a pause and a
-  way back possible.
-- **Docker Compose on one machine.** The next steps, in this order: more web processes,
+  way back possible. [The runbook](docs/runbook.md#a-new-version) has the steps.
+- **Docker Compose on one machine.** Four processors take 20 orders a second there without anybody noticing,
+  which sells out a hall of 3,000 in under two minutes. The next steps, in this order: more web processes,
   PostgreSQL on a machine of its own, a replica. Kubernetes when there are several machines to fill.
 
 ## Left out on purpose
