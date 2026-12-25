@@ -209,7 +209,7 @@ services:
 
   postgres:
     <<: *hardened
-    image: postgres:18.7-alpine
+    image: postgres:19.0-alpine
     user: postgres
     cpu_shares: 2048
     environment:
@@ -249,7 +249,7 @@ services:
   restored:
     <<: *hardened
     profiles: [tools]
-    image: postgres:18.7-alpine
+    image: postgres:19.0-alpine
     user: postgres
     entrypoint: [sh, /etc/postgresql/restore.sh]
     environment:
@@ -296,7 +296,7 @@ services:
   # A new volume belongs to root, and the database does not run as root.
   backups-folder:
     <<: *hardened
-    image: postgres:18.7-alpine
+    image: postgres:19.0-alpine
     entrypoint: [chown, "postgres:postgres", /backups]
     user: root
     cap_add: [CHOWN]

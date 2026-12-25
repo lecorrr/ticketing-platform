@@ -7,7 +7,7 @@ name: ticketing-test
 
 services:
   postgres:
-    image: postgres:18.7-alpine
+    image: postgres:19.0-alpine
     network_mode: bridge
     environment:
       POSTGRES_PASSWORD: test
