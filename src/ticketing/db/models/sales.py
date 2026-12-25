@@ -34,6 +34,7 @@ class Order(Base):
         ),
         Index("orders_of_event", "event_id", text("id DESC")),
         Index("orders_of_buyer", "event_id", "email"),
+        Index("orders_of_buyer_everywhere", "organiser_id", "email", text("id DESC")),
         Index(
             "orders_one_live_per_pass",
             "pass_id",
@@ -101,6 +102,13 @@ class Ticket(Base):
             postgresql_where=text("status <> 'void'"),
         ),
         Index("tickets_of_order", "order_id", "place"),
+        Index(
+            "tickets_not_welcome",
+            "event_id",
+            "id",
+            postgresql_include=["status"],
+            postgresql_where=text("status <> 'valid'"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, server_default=NEW_ID)

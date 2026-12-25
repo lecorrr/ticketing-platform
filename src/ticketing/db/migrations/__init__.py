@@ -49,6 +49,24 @@ def _revisions(config: Config) -> list[str]:
     return found
 
 
+def build_index(name: str, definition: str) -> None:
+    """Build an index while the program goes on writing to its table.
+
+    PostgreSQL does that only outside a transaction. If it is cut off, an index stays behind that
+    is of no use to queries and still costs every write, so that one is removed first."""
+    with op.get_context().autocommit_block():
+        # It waits for transactions older than itself, and nobody waits for it meanwhile.
+        op.execute("SET lock_timeout = 0")
+        op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
+        op.execute(f"CREATE INDEX CONCURRENTLY {name} ON {definition}")
+        op.execute(f"SET lock_timeout = '{LOCK_TIMEOUT}'")
+
+
+def drop_index(name: str) -> None:
+    with op.get_context().autocommit_block():
+        op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
+
+
 def run_script(sql: str) -> None:
     """Run several statements at once. SQLAlchemy prepares each statement, and PostgreSQL prepares
     only one at a time, so a script goes to the driver directly."""
