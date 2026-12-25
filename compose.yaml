@@ -411,7 +411,7 @@ services:
     <<: *hardened
     profiles: [observability]
     cpu_shares: 256
-    image: prom/alertmanager:v0.32.1
+    image: prom/alertmanager:v0.35.1
     entrypoint: [/bin/sh, /etc/alertmanager/start.sh]
     environment:
       ALERT_TO: ${ALERT_TO:?who gets the alerts}
