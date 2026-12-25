@@ -20,7 +20,7 @@ x-hardened: &hardened
 
 x-program: &program
   <<: *hardened
-  image: ${REGISTRY:-}ticketing-platform:${TAG:-0.1.0}
+  image: ${REGISTRY:-}ticketing-platform:${TAG:-1.0.0}
   tmpfs: [/tmp]
   mem_limit: 512m
   networks: [data, outside]
@@ -72,7 +72,7 @@ services:
       context: .
       target: program
       args: &build-arguments
-        VERSION: ${TAG:-0.1.0}
+        VERSION: ${TAG:-1.0.0}
         REVISION: ${GIT_REVISION:-unknown}
     command: [migrate]
     restart: "no"
@@ -177,7 +177,7 @@ services:
 
   web:
     <<: *hardened
-    image: ${REGISTRY:-}ticketing-web:${TAG:-0.1.0}
+    image: ${REGISTRY:-}ticketing-web:${TAG:-1.0.0}
     cpu_shares: 2048
     build:
       context: .

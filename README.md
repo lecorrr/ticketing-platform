@@ -123,5 +123,6 @@ make destroy
 - [docs/runbook.md](docs/runbook.md): a server, a new version, alerts, restoring, keys
 - [docs/load-test.md](docs/load-test.md): the crowd, and what it changed
 - [docs/drills.md](docs/drills.md): what was broken on purpose, and what went wrong on the way
+- [CHANGELOG.md](CHANGELOG.md)
 
 MIT licence.
