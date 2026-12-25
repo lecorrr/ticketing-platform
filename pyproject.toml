@@ -151,7 +151,7 @@ layers = [
     "ticketing.api",
     "ticketing.container",
     "ticketing.services",
-    "ticketing.db | ticketing.store | ticketing.security",
+    "ticketing.db | ticketing.store | ticketing.providers | ticketing.security",
     "ticketing.telemetry : ticketing.config",
     "ticketing.core",
 ]
@@ -162,6 +162,7 @@ type = "independence"
 modules = [
     "ticketing.db",
     "ticketing.store",
+    "ticketing.providers",
     "ticketing.security",
 ]
 

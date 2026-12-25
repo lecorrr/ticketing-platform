@@ -86,6 +86,16 @@ class BusyError(UnavailableError):
     code = "busy"
 
 
+class ProviderUnavailableError(UnavailableError):
+    """A provider did not answer, so nobody knows whether it did what it was asked."""
+
+    code = "provider_unavailable"
+
+
+class ProviderBusyError(ProviderUnavailableError):
+    """A provider is there and wants fewer requests from us."""
+
+
 class ProviderRejectedError(TicketingError):
     """A provider answered no. Asking again would get the same answer."""
 

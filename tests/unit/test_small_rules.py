@@ -12,6 +12,7 @@ from simulators.organiser import one_time_code
 from ticketing.core.access import Principal, Role
 from ticketing.core.ids import new_order_number, parse_order_number
 from ticketing.core.passwords import problem_with
+from ticketing.core.retry import backoff
 from ticketing.core.waiting import estimate_wait_s, poll_after_s
 from ticketing.security import totp
 
@@ -117,3 +118,14 @@ def test_the_wait_is_as_long_as_the_line() -> None:
     assert estimate_wait_s(3, shoppers=1, shopping_s=180) == 540
     with pytest.raises(ValueError, match="somebody has to be let in"):
         estimate_wait_s(1, shoppers=0, shopping_s=180)
+
+
+def test_pauses_grow_to_a_limit() -> None:
+    pauses = [
+        backoff(attempt, first_s=2, longest_s=60, jitter=lambda: 0).total_seconds()
+        for attempt in range(1, 9)
+    ]
+    assert pauses == [2, 4, 8, 16, 32, 60, 60, 60]
+    assert backoff(10**6, first_s=2, longest_s=60, jitter=lambda: 1).total_seconds() == 30
+    with pytest.raises(ValueError, match="counted from 1"):
+        backoff(0, first_s=1, longest_s=1, jitter=lambda: 0)

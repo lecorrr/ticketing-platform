@@ -80,6 +80,20 @@ class Metrics:
             ["change"],
             registry=self.registry,
         )
+        self.provider_seconds = Histogram(
+            "ticketing_provider_request_seconds",
+            "Time a provider took to answer",
+            ["provider", "operation", "result"],
+            buckets=(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20),
+            registry=self.registry,
+        )
+        self.circuit_open = Gauge(
+            "ticketing_provider_circuit_open",
+            "1 while requests to a provider are held back because it keeps failing",
+            ["provider"],
+            registry=self.registry,
+            multiprocess_mode="livemax",
+        )
         self.waiting = Counter(
             "ticketing_waiting_room_total",
             "Visitors of waiting rooms",
