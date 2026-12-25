@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
-.PHONY: help env up down destroy install services services-down check lint types test \
-	format doctor
+.PHONY: help env up down smoke destroy install services services-down check lint types \
+	test format doctor
 
 -include .env
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
@@ -15,6 +15,7 @@ help:
 	@echo "On a laptop"
 	@echo "  env            write .env with new passwords and keys"
 	@echo "  up             build and run the whole system, with simulated payment providers"
+	@echo "  smoke          one buyer and one organiser, from the invitation to the refund"
 	@echo "  down           stop everything; the data is kept"
 	@echo "  destroy        give back all the disk and memory this project has taken"
 	@echo
@@ -53,6 +54,9 @@ up:
 
 down:
 	docker compose --profile '*' down --remove-orphans
+
+smoke:
+	uv run python -m scripts.smoke
 
 destroy:
 	scripts/destroy.sh

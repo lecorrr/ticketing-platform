@@ -100,7 +100,7 @@ max-args = 9
 strict = true
 python_version = "3.13"
 plugins = ["pydantic.mypy"]
-files = ["src", "simulators", "tests"]
+files = ["src", "simulators", "scripts", "tests"]
 
 [[tool.mypy.overrides]]
 module = ["asyncpg.*", "celery.*", "fpdf.*", "kombu.*", "opentelemetry.instrumentation.celery.*", "pypdfium2.*"]

@@ -44,6 +44,7 @@ how to sign in as an organiser. Buy a ticket. The bank's page is a simulated one
 card is declined. Then:
 
 ```bash
+make smoke     # one evening from the organiser's invitation to the door, 25 s
 make check     # format, lint, types, tests; needs "make services" first
 ```
 
