@@ -1,10 +1,13 @@
 """What anybody may see without saying who they are."""
 
+import asyncio
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Query, Response, status
+from fastapi import APIRouter, Header, Query, Request, Response, status
+from fastapi.responses import StreamingResponse
 
 from ticketing.api.deps import Wired
 from ticketing.api.gate import Gated
@@ -13,6 +16,8 @@ from ticketing.core.errors import InvalidRequestError
 from ticketing.services.catalogue import Document
 
 router = APIRouter(prefix="/v1/events", tags=["events"], route_class=Gated)
+
+_HEARTBEAT_S = 15.0
 
 
 class UpcomingEvent(Answer):
@@ -130,3 +135,32 @@ def _versioned(document: Document, known: str | None, cache: str) -> Response:
     if known == document.etag:
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
     return Response(document.body, media_type="application/json", headers=headers)
+
+
+@router.get("/{event_id}/live", response_class=StreamingResponse)
+async def live(event_id: UUID, request: Request, container: Wired) -> StreamingResponse:
+    """Server-sent events: `change` with places taken and freed, `resync` when some were lost."""
+    await container.catalogue.event(event_id)
+    # Looked at here as well, so that one too many gets a 503 and not a stream that ends at once.
+    container.live.refuse_if_full()
+
+    async def stream() -> AsyncIterator[str]:
+        async with container.live.follow(event_id) as queue:
+            yield "retry: 3000\n\n"
+            while not await request.is_disconnected():
+                try:
+                    change = await asyncio.wait_for(queue.get(), timeout=_HEARTBEAT_S)
+                except TimeoutError:
+                    yield ": still here\n\n"
+                    continue
+                if change is None:
+                    yield "event: resync\ndata: {}\n\n"
+                    if container.live.ended:
+                        return
+                else:
+                    yield f"event: change\ndata: {change}\n\n"
+
+    # The proxy must pass each line on at once and not collect them.
+    return StreamingResponse(
+        stream(), media_type="text/event-stream", headers={"x-accel-buffering": "no"}
+    )

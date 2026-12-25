@@ -8,7 +8,7 @@ from typing import Any
 from opentelemetry import trace
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
-from prometheus_client import CollectorRegistry, Histogram
+from prometheus_client import CollectorRegistry, Gauge, Histogram
 from sqlalchemy import Engine
 
 _PLAIN_FIELDS = frozenset(vars(logging.makeLogRecord({}))) | {"message", "asctime", "taskName"}
@@ -67,4 +67,10 @@ class Metrics:
             ["method", "route", "status"],
             buckets=_FAST,
             registry=self.registry,
+        )
+        self.live_clients = Gauge(
+            "ticketing_live_clients",
+            "Browsers following a seat map",
+            registry=self.registry,
+            multiprocess_mode="livesum",
         )

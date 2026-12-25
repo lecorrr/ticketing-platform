@@ -22,6 +22,7 @@ from ticketing.services.owners import Owners
 from ticketing.services.sessions import SessionService
 from ticketing.store.client import open_redis
 from ticketing.store.limits import Limiter
+from ticketing.store.live import LiveMap
 from ticketing.telemetry import Metrics, trace_queries
 
 
@@ -108,6 +109,10 @@ class Container:
             invitations=self.invitations,
             clock=self.clock,
         )
+
+    @cached_property
+    def live(self) -> LiveMap:
+        return LiveMap(self.redis, self.metrics)
 
     @cached_property
     def owners(self) -> Owners:

@@ -1,6 +1,8 @@
 """Halls and events, and what the public sees of them."""
 
 import asyncio
+import json
+from collections.abc import AsyncIterator
 from datetime import timedelta
 from typing import Any
 from uuid import uuid4
@@ -14,6 +16,8 @@ from tests.support.people import Organiser
 from tests.support.shows import PLAN, put_on
 from tests.support.statements import statements
 from ticketing.container import Container
+from ticketing.core.errors import BusyError
+from ticketing.store.live import LiveMap
 
 
 async def add_hall(organiser: Organiser, **changes: Any) -> httpx.Response:
@@ -149,3 +153,39 @@ async def test_a_crowd_costs_the_database_what_one_visitor_does(
         crowd = [api.get(f"/v1/events/{wanted.id}{what}") for _ in range(50)]
         assert {answer.status_code for answer in await asyncio.gather(*crowd)} == {200}
     assert len(for_many) == len(for_one) > 0
+
+
+async def next_change(changes: asyncio.Queue[str | None]) -> dict[str, list[int]]:
+    change = await asyncio.wait_for(changes.get(), 5)
+    assert change is not None
+    read: dict[str, list[int]] = json.loads(change)
+    return read
+
+
+@pytest.fixture
+async def _live_maps(web: Container) -> AsyncIterator[None]:
+    listening = asyncio.create_task(web.live.run())
+    # Redis does not call back when a subscription is in place.
+    while not (await web.redis.info("stats"))["pubsub_patterns"]:  # noqa: ASYNC110
+        await asyncio.sleep(0.01)
+    yield
+    listening.cancel()
+
+
+@pytest.mark.usefixtures("_live_maps")
+async def test_a_browser_that_cannot_keep_up_is_told_to_look_again(web: Container) -> None:
+    event = uuid4()
+    async with web.live.follow(event) as slow, web.live.follow(event) as quick:
+        for place in range(1, 251):
+            await web.live.announce(event, taken=[place])
+            assert await next_change(quick) == {"taken": [place], "freed": []}
+        assert slow.get_nowait() is None
+        assert slow.qsize() == 49, "what came after the resync is still told"
+
+
+async def test_only_so_many_can_follow(web: Container) -> None:
+    few = LiveMap(web.redis, web.metrics, max_clients=1)
+    async with few.follow(uuid4()):
+        with pytest.raises(BusyError, match="too many people"):
+            few.refuse_if_full()
+    few.refuse_if_full()

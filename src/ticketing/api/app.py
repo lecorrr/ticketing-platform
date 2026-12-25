@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -31,8 +33,13 @@ def create_app(build: Callable[[], Container]) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await container.wait_for_database()
+        listening = asyncio.create_task(container.live.run(), name="live maps")
+        listening.add_done_callback(_report_death)
         log.info("started", extra={"environment": container.settings.environment})
         yield
+        listening.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await listening
         await container.close()
         log.info("stopped")
 
@@ -57,3 +64,9 @@ def create_app(build: Callable[[], Container]) -> FastAPI:
     app.add_middleware(BodyLimit, max_bytes=MAX_BODY_BYTES)
     app.add_middleware(RequestContext, metrics=container.metrics)
     return app
+
+
+def _report_death(task: asyncio.Task[None]) -> None:
+    """A background task that stops by itself says so; nobody waits for its result."""
+    if not task.cancelled() and (error := task.exception()) is not None:
+        log.critical("a background task died", extra={"task": task.get_name()}, exc_info=error)
