@@ -149,7 +149,7 @@ type = "layers"
 layers = [
     "ticketing.api",
     "ticketing.container",
-    "ticketing.db | ticketing.store",
+    "ticketing.db | ticketing.store | ticketing.security",
     "ticketing.telemetry : ticketing.config",
     "ticketing.core",
 ]
@@ -160,6 +160,7 @@ type = "independence"
 modules = [
     "ticketing.db",
     "ticketing.store",
+    "ticketing.security",
 ]
 
 [[tool.importlinter.contracts]]
