@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 from simulators.organiser import one_time_code
 from ticketing.core.access import Principal, Role
 from ticketing.core.passwords import problem_with
+from ticketing.core.waiting import estimate_wait_s, poll_after_s
 from ticketing.security import totp
 
 
@@ -78,3 +79,24 @@ def test_one_time_codes_are_those_of_the_standard() -> None:
 def test_the_phone_and_the_program_agree(secret: bytes, at: int) -> None:
     written = base64.b32encode(secret).decode().rstrip("=")
     assert one_time_code(written, at) == totp.code_at(secret, at // 30)
+
+
+@given(st.integers(0, 10**6), st.integers(1, 10**4))
+def test_nobody_asks_too_often_or_too_rarely(ahead: int, shoppers: int) -> None:
+    assert 2 <= poll_after_s(ahead, shoppers=shoppers) <= 20
+    assert poll_after_s(ahead + 1, shoppers=shoppers) >= poll_after_s(ahead, shoppers=shoppers)
+
+
+def test_who_is_nearer_asks_more_often() -> None:
+    asked = [poll_after_s(ahead, shoppers=100) for ahead in (0, 24, 25, 100, 449, 450, 10_000)]
+    assert asked == [2, 2, 3, 6, 19, 20, 20]
+    assert poll_after_s(1, shoppers=1) == 6
+    assert poll_after_s(1, shoppers=0) == 6, "nobody is let in at the moment"
+
+
+def test_the_wait_is_as_long_as_the_line() -> None:
+    assert estimate_wait_s(0, shoppers=100, shopping_s=180) == 0
+    assert estimate_wait_s(250, shoppers=100, shopping_s=180) == 450
+    assert estimate_wait_s(3, shoppers=1, shopping_s=180) == 540
+    with pytest.raises(ValueError, match="somebody has to be let in"):
+        estimate_wait_s(1, shoppers=0, shopping_s=180)
