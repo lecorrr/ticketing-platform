@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from uuid import UUID
 
-from sqlalchemy import CursorResult, func, insert, select, text, update
+from sqlalchemy import CursorResult, exists, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,7 @@ from ticketing.db.models import (
     LedgerTransaction,
     Payment,
     ProviderEvent,
+    Refund,
 )
 
 
@@ -58,6 +59,32 @@ async def remember_page(
         .execution_options(synchronize_session=False)
     )
     return changed is not None
+
+
+async def the_one_that_bought(session: AsyncSession, order_id: UUID) -> Payment | None:
+    """The payment the tickets were issued for. An order that was paid twice has others too."""
+    return await session.scalar(
+        select(Payment)
+        .where(
+            Payment.order_id == order_id,
+            exists().where(
+                LedgerTransaction.payment_id == Payment.id, LedgerTransaction.kind == Booking.SALE
+            ),
+        )
+        .with_for_update()
+    )
+
+
+async def refund_by_key(session: AsyncSession, order_id: UUID, key: UUID) -> Refund | None:
+    return await session.scalar(
+        select(Refund).where(Refund.order_id == order_id, Refund.idempotency_key == key)
+    )
+
+
+async def refunds_of(session: AsyncSession, order_id: UUID) -> list[Refund]:
+    return list(
+        await session.scalars(select(Refund).where(Refund.order_id == order_id).order_by(Refund.id))
+    )
 
 
 async def book(

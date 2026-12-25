@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ticketing.core.access import Principal
 from ticketing.core.errors import (
     BusyError,
     BuyerLimitError,
@@ -28,8 +29,8 @@ from ticketing.core.ids import new_order_number
 from ticketing.core.money import service_fee
 from ticketing.core.orders import HOLDING, OrderStatus, become
 from ticketing.core.plan import choose_together
-from ticketing.db import orders, places
-from ticketing.db.models import Event, Order, Payment
+from ticketing.db import orders, payments, places, receipts
+from ticketing.db.models import Event, FiscalReceipt, Order, Payment, Refund
 from ticketing.db.orders import Line
 from ticketing.db.places import PricedPlace
 from ticketing.db.session import Database, violated
@@ -246,6 +247,16 @@ class OrderService:
         organiser_id = await self._owners.of_order(order_id)
         async with self._database.as_organiser(organiser_id) as session:
             return await read_order(session, order_id)
+
+    async def own(
+        self, principal: Principal, order_id: UUID
+    ) -> tuple[OrderView, list[Refund], list[FiscalReceipt]]:
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            return (
+                await read_order(session, order_id),
+                await payments.refunds_of(session, order_id),
+                await receipts.of_order(session, order_id),
+            )
 
     async def cancel(self, order_id: UUID) -> None:
         """The buyer changed their mind before paying."""

@@ -28,6 +28,7 @@ from ticketing.services.links import Links
 from ticketing.services.orders import OrderService
 from ticketing.services.owners import Owners
 from ticketing.services.payments import PaymentService
+from ticketing.services.refunds import RefundService
 from ticketing.services.reports import ReportService
 from ticketing.services.sessions import SessionService
 from ticketing.services.settlement import Settlement
@@ -229,6 +230,14 @@ class Container:
             clock=self.clock,
             callback_url=self.settings.callback_url or self.settings.public_url,
             time_to_pay=timedelta(minutes=self.settings.payment_minutes),
+        )
+
+    @cached_property
+    def refunds(self) -> RefundService:
+        return RefundService(
+            database=self.database,
+            live=self.live,
+            clock=self.clock,
         )
 
     @cached_property

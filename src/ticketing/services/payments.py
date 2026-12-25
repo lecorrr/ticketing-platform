@@ -14,9 +14,13 @@ from ticketing.core.errors import (
 )
 from ticketing.core.orders import HOLDING, OrderStatus, become
 from ticketing.core.payments import (
+    FINAL,
     PayForm,
+    PaymentReport,
+    PaymentStatus,
     Provider,
 )
+from ticketing.core.retry import backoff
 from ticketing.db import events, orders, payments
 from ticketing.db.models import Order, Payment
 from ticketing.db.outbox import Topic, announce
@@ -34,6 +38,8 @@ _MARGIN = timedelta(minutes=2)
 # However often a buyer starts over, the places are not held for longer than this in all.
 _LONGEST_HOLD = timedelta(minutes=45)
 _FIRST_CHECK = timedelta(minutes=2)
+# A declined card is not among them: another one may work on the same page.
+_NO_NEWS_EXPECTED = FINAL - {PaymentStatus.FAILED}
 
 
 class PaymentService:
@@ -185,3 +191,36 @@ class PaymentService:
             log.exception("a callback was not handled", extra={"callback_id": callback.id})
             return False
         return True
+
+    async def check(self, organiser_id: UUID, payment_id: UUID) -> None:
+        now = self._clock()
+        async with self._database.as_organiser(organiser_id) as session:
+            payment = await payments.find(session, payment_id, lock=True)
+            if payment is None or PaymentStatus(payment.status) in _NO_NEWS_EXPECTED:
+                return
+            order = await orders.find(session, payment.order_id)
+            declined = payment.status == PaymentStatus.FAILED
+            if not declined:
+                # Put off first: if this process dies or the provider is down, somebody asks later.
+                payment.checks += 1
+                wait = backoff(payment.checks, first_s=60, longest_s=900, jitter=lambda: 0)
+                payment.next_check_at = now + wait
+        provider = self._provider(Provider(payment.provider))
+        report = await provider.report(payment.id, payment.provider_ref)
+        if report is not None:
+            await self._settlement.apply(report)
+            if declined or report.status in FINAL:
+                return
+        # Nobody has paid. Once the places are gone and the provider has had time to finish what
+        # was under way, there is nothing left to wait for.
+        still_holding = order is not None and OrderStatus(order.status) in HOLDING
+        if not still_holding and now > payment.created_at + 2 * _LONGEST_HOLD:
+            await self._settlement.apply(
+                PaymentReport(
+                    provider=Provider(payment.provider),
+                    payment_id=payment.id,
+                    provider_ref=payment.provider_ref or f"none:{payment.id}",
+                    status=PaymentStatus.EXPIRED,
+                    amount_kop=payment.amount_kop,
+                )
+            )

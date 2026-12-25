@@ -5,11 +5,12 @@ of locking everywhere is what keeps the expiry of a hold, a late payment and a r
 in the same second from blocking each other for good.
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, insert, select, text
+from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ticketing.db.models import (
@@ -138,3 +139,22 @@ async def issue_tickets(session: AsyncSession, order: Order, places: Sequence[in
             for place in places
         ],
     )
+
+
+async def void_tickets(
+    session: AsyncSession,
+    order_id: UUID,
+    places: Sequence[int],
+    *,
+    statuses: Collection[str],
+    now: datetime,
+) -> list[int]:
+    """Make the tickets worthless that are in one of `statuses`. Returns the places voided."""
+    voided = await session.scalars(
+        update(Ticket)
+        .where(Ticket.order_id == order_id, Ticket.place.in_(places), Ticket.status.in_(statuses))
+        .values(status="void", voided_at=now)
+        .returning(Ticket.place)
+        .execution_options(synchronize_session=False)
+    )
+    return sorted(voided)

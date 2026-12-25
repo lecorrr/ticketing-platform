@@ -1,6 +1,7 @@
 """What holds for every route: limits on size, errors that give nothing away, and what the program
 does while something it needs is gone."""
 
+from collections.abc import AsyncIterator
 from uuid import uuid4
 
 import asyncpg
@@ -34,6 +35,21 @@ async def test_every_answer_says_how_a_browser_should_treat_it(api: httpx.AsyncC
 async def test_a_body_that_is_too_large_is_not_read(api: httpx.AsyncClient, method: str) -> None:
     answer = await api.request(method, f"/v1/events/{uuid4()}/orders", content=b" " * BIG)
     assert (answer.status_code, answer.json()["code"]) == (413, "too_large")
+
+
+async def test_a_body_that_hides_its_size_is_not_read_to_the_end(api: httpx.AsyncClient) -> None:
+    sent = 0
+
+    async def endless() -> AsyncIterator[bytes]:
+        nonlocal sent
+        while sent < 100 * BIG:
+            sent += 64 * 1024
+            yield b" " * 64 * 1024
+
+    for path in ("/v1/staff/sign-in", "/v1/callbacks/liqpay"):
+        sent = 0
+        answer = await api.post(path, content=endless())
+        assert (answer.status_code, answer.json()["code"]) == (413, "too_large")
 
 
 async def test_a_wrong_request_is_told_what_is_wrong_and_not_what_it_sent(

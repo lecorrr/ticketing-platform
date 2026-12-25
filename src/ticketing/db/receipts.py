@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,3 +30,13 @@ async def ask_for(
         await announce(
             session, Topic.REGISTER_RECEIPT, organiser_id=organiser_id, object_id=receipt_id
         )
+
+
+async def of_order(session: AsyncSession, order_id: UUID) -> list[FiscalReceipt]:
+    return list(
+        await session.scalars(
+            select(FiscalReceipt)
+            .where(FiscalReceipt.order_id == order_id)
+            .order_by(FiscalReceipt.created_at, FiscalReceipt.id)
+        )
+    )

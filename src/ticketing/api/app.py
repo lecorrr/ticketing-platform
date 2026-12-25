@@ -11,7 +11,7 @@ from ticketing import __version__
 from ticketing.api import problems
 from ticketing.api.gate import Gate
 from ticketing.api.middleware import BodyLimit, RequestContext
-from ticketing.api.routes import health, orders, organiser, payments, public, staff
+from ticketing.api.routes import health, orders, organiser, payments, public, sales, staff
 from ticketing.container import Container
 
 log = logging.getLogger(__name__)
@@ -25,6 +25,7 @@ ROUTERS = (
     payments.callbacks,
     staff.router,
     organiser.router,
+    sales.router,
 )
 
 
