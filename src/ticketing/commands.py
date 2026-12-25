@@ -5,13 +5,20 @@ counts, and `ticketing health` runs every few seconds and should not load all of
 """
 
 import asyncio
+import json
 import logging
 import socket
 import sys
+import tempfile
 import urllib.request
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import datetime
+from os import environ
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 from ticketing import __version__
+from ticketing.core.errors import ConfigError
 
 if TYPE_CHECKING:
     from ticketing.container import Container
@@ -95,6 +102,67 @@ def serve(*, host: str, port: int) -> None:
         sys.exit("the web server did not start")
 
 
+def work(*, queues: Sequence[str], concurrency: int) -> None:
+    """Without `queues`, all of them."""
+    # The worker's processes add up what they count in files. The metrics library looks for the
+    # directory when it is first imported, so this comes before the imports.
+    with tempfile.TemporaryDirectory(prefix="ticketing-metrics-") as shared:
+        environ["PROMETHEUS_MULTIPROC_DIR"] = shared
+        try:
+            _work(queues, concurrency)
+        finally:
+            del environ["PROMETHEUS_MULTIPROC_DIR"]
+
+
+def _work(queues: Sequence[str], concurrency: int) -> None:
+    from ticketing.jobs.tasks import Queue
+    from ticketing.jobs.worker import create_worker, run_worker, serve_metrics
+
+    if unknown := set(queues) - set(Queue):
+        raise ConfigError(
+            f"no such queue: {', '.join(sorted(unknown))}; there are {', '.join(Queue)}"
+        )
+    wanted = [Queue(name) for name in queues] or list(Queue)
+    container = _start("worker", tracing=False)
+    asyncio.run(_check_before_work(container, needs_registrar=Queue.FISCAL in wanted))
+    app = create_worker(_broker(container), lambda: _build("worker"))
+    serve_metrics(container.settings.metrics_port)
+    run_worker(app, wanted, concurrency=concurrency)
+
+
+async def _check_before_work(container: "Container", *, needs_registrar: bool) -> None:
+    """What would make every task fail stops the worker here, before it takes any."""
+    log.info("payment providers", extra={"providers": container.payments.available})
+    if needs_registrar:
+        log.info("fiscal receipts", extra={"registrar": type(container.registrar).__name__})
+    await container.wait_for_database()
+    await container.close()
+
+
+def _broker(container: "Container") -> str | None:
+    url = container.settings.broker_url
+    return url.get_secret_value() if url else None
+
+
+def _once[T](work: Callable[["Container"], Awaitable[T]]) -> T:
+    """One piece of work from the command line, with a container of its own."""
+
+    from ticketing.telemetry import start_logging
+
+    # What it finds goes to stdout. Warnings go beside it, so the output can be piped on.
+    start_logging("cli", __version__, "WARNING", sys.stderr)
+
+    async def main() -> T:
+        container = _build("cli", tracing=False)
+        try:
+            await container.database.refuse_exempt_role()
+            return await work(container)
+        finally:
+            await container.close()
+
+    return asyncio.run(main())
+
+
 def migrate(*, revision: str) -> None:
     from ticketing import config
     from ticketing.db.migrations import upgrade
@@ -110,3 +178,70 @@ def health(*, url: str) -> bool:
             return bool(answer.status == 200)
     except OSError:
         return False
+
+
+def reset_access(*, email: str) -> str:
+    """For an owner who has lost both password and phone and has no other owner to ask."""
+
+    async def work(container: "Container") -> str:
+        return container.links.invitation(await container.accounts.reset_access(email))
+
+    return _once(work)
+
+
+def verify() -> tuple[int, list[str]]:
+    """How many organisers were looked at, and a line for each rule that is broken."""
+
+    async def work(container: "Container") -> tuple[int, list[str]]:
+        looked_at, broken = await container.reports.verify()
+        return looked_at, [
+            f"{item.rule}: {', '.join(item.examples)} (organiser {item.organiser_id})"
+            for item in broken
+        ]
+
+    return _once(work)
+
+
+def reconcile(*, since: datetime, until: datetime) -> list[str]:
+    async def work(container: "Container") -> list[str]:
+        return [
+            json.dumps(
+                {
+                    "kind": item.kind,
+                    "provider": item.provider,
+                    "provider_ref": item.provider_ref,
+                    "payment_id": str(item.payment_id) if item.payment_id else None,
+                    "ours_kop": item.ours_kop,
+                    "theirs_kop": item.theirs_kop,
+                }
+            )
+            for item in await container.reconciliation.compare(since, until)
+        ]
+
+    return _once(work)
+
+
+def keep_partitions() -> list[tuple[str, str]]:
+    return _once(lambda container: container.upkeep.keep_partitions())
+
+
+def retry_receipts(*, organiser_id: UUID) -> int:
+    return _once(lambda container: container.fiscal.retry_failed(organiser_id))
+
+
+def dead_letters(*, drop: bool) -> list[str]:
+    """The messages that killed every worker that took them."""
+    from ticketing.jobs.app import create_celery, read_dead_letters
+
+    app = create_celery(_broker(_build("cli", tracing=False)))
+    return [
+        json.dumps(
+            {
+                "task": letter.task,
+                "ids": letter.ids,
+                "queue": letter.queue,
+                "put_aside_at": letter.put_aside_at.isoformat(),
+            }
+        )
+        for letter in read_dead_letters(app, drop=drop)
+    ]

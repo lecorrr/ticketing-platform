@@ -1,7 +1,8 @@
 """The Celery application, for the relay that sends, the workers that work and the scheduler."""
 
 from collections.abc import Callable
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from celery import Celery, signals
@@ -129,3 +130,34 @@ def declare_queues(app: Celery) -> None:
         connection.ensure_connection(max_retries=30, interval_start=1, interval_step=0)
         for queue in app.amqp.queues.values():
             queue(connection.default_channel).declare()
+
+
+@dataclass(frozen=True, slots=True)
+class DeadLetter:
+    task: str
+    ids: list[str]
+    queue: str
+    put_aside_at: datetime
+
+
+def read_dead_letters(app: Celery, *, drop: bool = False, most: int = 100) -> list[DeadLetter]:
+    """They stay where they are, unless told to `drop` those that this returns."""
+    found: list[DeadLetter] = []
+    last = None
+    with app.connection_for_write() as connection:
+        channel = connection.default_channel
+        while len(found) < most and (raw := channel.basic_get(DEAD_LETTERS)) is not None:
+            last = channel.message_to_python(raw)
+            death = last.headers["x-death"][0]
+            found.append(
+                DeadLetter(
+                    task=last.headers["task"],
+                    ids=last.payload[0],
+                    queue=death["queue"],
+                    put_aside_at=death["time"].replace(tzinfo=UTC),
+                )
+            )
+        if drop and last is not None:
+            channel.basic_ack(last.delivery_tag, multiple=True)
+        # What is not acknowledged goes back when the connection ends.
+    return found

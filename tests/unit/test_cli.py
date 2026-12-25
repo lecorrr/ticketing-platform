@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from ticketing import __version__
+from ticketing import __version__, commands
 from ticketing.cli import main
 
 
@@ -26,3 +26,22 @@ def test_health_loads_next_to_nothing() -> None:
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert "ticketing.commands" in done.stdout.split()
     assert not {"pydantic", "sqlalchemy", "celery", "fastapi"} & set(done.stdout.split())
+
+
+@pytest.mark.parametrize(
+    ("broken", "code", "said"),
+    [
+        ([], 0, "3 organisers looked at, 0 rules broken\n"),
+        (["sold twice: 1/7"], 1, "sold twice: 1/7\n3 organisers looked at, 1 rules broken\n"),
+    ],
+)
+def test_a_broken_rule_shows_in_the_exit_code(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    broken: list[str],
+    code: int,
+    said: str,
+) -> None:
+    monkeypatch.setattr(commands, "verify", lambda: (3, broken))
+    assert main(["verify"]) == code
+    assert capsys.readouterr().out == said

@@ -3,6 +3,8 @@
 import argparse
 import sys
 from collections.abc import Callable, Sequence
+from datetime import UTC, date, datetime, time, timedelta
+from uuid import UUID
 
 from ticketing import __version__, commands
 from ticketing.core.errors import TicketingError
@@ -37,7 +39,26 @@ def _parser() -> argparse.ArgumentParser:
     migrate.add_argument("--to", default="head", help="a revision; the newest by default")
     health = add("health", _health, "exit with 0 if a process answers; for container checks")
     health.add_argument("url")
+    reset = add("reset-access", _reset_access, "a new invitation for somebody locked out")
+    reset.add_argument("--email", required=True)
+    add("verify", _verify, "check that no seat is sold twice and that all money is accounted for")
+    reconcile = add("reconcile", _reconcile, "compare payments with the providers' own lists")
+    yesterday = datetime.now(tz=UTC).date() - timedelta(days=1)
+    reconcile.add_argument("--since", type=date.fromisoformat, default=yesterday)
+    reconcile.add_argument("--days", type=_positive, default=1)
+    dead = add("dead-letters", _dead_letters, "show messages that killed every worker")
+    dead.add_argument("--drop", action="store_true", help="and delete those that are shown")
+    add("partitions", _partitions, "make partitions for the days to come and drop old ones")
+    receipts = add("retry-receipts", _retry_receipts, "send refused fiscal receipts again")
+    receipts.add_argument("--organiser", type=UUID, required=True)
     return parser
+
+
+def _positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("has to be at least 1")
+    return value
 
 
 def _port(text: str) -> int:
@@ -59,6 +80,47 @@ def _migrate(options: argparse.Namespace) -> int:
 
 def _health(options: argparse.Namespace) -> int:
     return 0 if commands.health(url=options.url) else 1
+
+
+def _reset_access(options: argparse.Namespace) -> int:
+    print(f"invitation {commands.reset_access(email=options.email)}")
+    return 0
+
+
+def _verify(_: argparse.Namespace) -> int:
+    looked_at, broken = commands.verify()
+    for line in broken:
+        print(line)
+    print(f"{looked_at} organisers looked at, {len(broken)} rules broken")
+    return 1 if broken else 0
+
+
+def _reconcile(options: argparse.Namespace) -> int:
+    since = datetime.combine(options.since, time.min, tzinfo=UTC)
+    differences = commands.reconcile(since=since, until=since + timedelta(days=options.days))
+    for line in differences:
+        print(line)
+    print(f"{len(differences)} differences")
+    return 1 if differences else 0
+
+
+def _dead_letters(options: argparse.Namespace) -> int:
+    letters = commands.dead_letters(drop=options.drop)
+    for line in letters:
+        print(line)
+    print(f"{len(letters)} dead letters{', now deleted' if letters and options.drop else ''}")
+    return 0
+
+
+def _partitions(_: argparse.Namespace) -> int:
+    for change, partition in commands.keep_partitions():
+        print(f"{change} {partition}")
+    return 0
+
+
+def _retry_receipts(options: argparse.Namespace) -> int:
+    print(f"{commands.retry_receipts(organiser_id=options.organiser)} receipts will be sent again")
+    return 0
 
 
 if __name__ == "__main__":
