@@ -19,6 +19,7 @@ BUYERS ?= 600
 WITHIN ?= 30
 SEATS ?= 3000
 WAITING_ROOM ?= 0
+WATCHING ?= 0
 HOW ?= repair
 
 help:
@@ -28,7 +29,7 @@ help:
 	@echo "  observe        the same with Prometheus, Grafana and Jaeger beside it, from now on"
 	@echo "  smoke          one buyer and one organiser, from the invitation to the refund"
 	@echo "  pages          the shop's pages in a real browser (downloads one, 280 MB)"
-	@echo "  load           a crowd: BUYERS=2000 WITHIN=30 SEATS=3000 WAITING_ROOM=75"
+	@echo "  load           a crowd: BUYERS=2000 WITHIN=30 SEATS=3000 WAITING_ROOM=75 WATCHING=3000"
 	@echo "  drill          break one part after another during a sale: ONLY=\"postgres redis\""
 	@echo "  accident       every ticket is voided by mistake: HOW=repair or HOW=go-back"
 	@echo "  down           stop everything; the data is kept"
@@ -101,7 +102,7 @@ pages:
 
 load:
 	uv run python -m scripts.load --buyers $(BUYERS) --within $(WITHIN) --seats $(SEATS) \
-		--waiting-room $(WAITING_ROOM)
+		--waiting-room $(WAITING_ROOM) --watching $(WATCHING)
 
 drill:
 	uv run python -m scripts.drill $(ONLY)

@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import httpx
 
+from scripts.audience import Audience
 from scripts.stand import (
     StandError,
     compose,
@@ -34,6 +35,8 @@ class Crowd:
     seats: int = 3000
     # Only so many choose places at a time, and the others wait in line. 0 is without a line.
     waiting_room: int = 0
+    # So many others have the seat map open all the time.
+    watching: int = 0
 
 
 @dataclass(frozen=True)
@@ -72,6 +75,7 @@ class Seen:
     metrics: dict[str, Any]
     # From the payment until the mail server had the tickets.
     mailed: Spread | None
+    audience: Audience
     drained_after_s: float
     left: dict[str, int]
     deadlocks: int
@@ -122,11 +126,13 @@ async def put_on(seats: int, *, shoppers: int) -> str:
 async def let_in(crowd: Crowd) -> Seen:
     """Puts an event on, sells it to a crowd, and waits until everything it set off is done."""
     event = await put_on(crowd.seats, shoppers=crowd.waiting_room)
+    audience = Audience(event, crowd.watching)
     before = deadlocks()
-    metrics = await asyncio.to_thread(rush, event, crowd)
+    async with audience.looking():
+        metrics = await asyncio.to_thread(rush, event, crowd)
     took_s, left = await asyncio.to_thread(drained, within_s=180)
     mailed = until_mailed(event)
-    return Seen(crowd, event, metrics, mailed, took_s, left, deadlocks() - before)
+    return Seen(crowd, event, metrics, mailed, audience, took_s, left, deadlocks() - before)
 
 
 def rush(event: str, crowd: Crowd) -> dict[str, Any]:
@@ -188,6 +194,8 @@ def report(seen: Seen) -> None:
     row("places held", seen.spread("to_hold"))
     row("from the bank to a paid order", seen.spread("to_tickets"))
     row("from there to the mail server", seen.mailed)
+    if seen.crowd.watching:
+        row("seat gone on every screen", Spread.of(seen.audience.delays_ms))
     row("every request", seen.spread("http_req_duration"))
     print(f"\nrequests a second, on average   {seen.metrics['http_reqs']['values']['rate']:.0f}")
     print(f"errors of the server            {seen.count('server_errors')}")
@@ -198,6 +206,8 @@ def report(seen: Seen) -> None:
     for name in ("bought", "seat_gone", "sold_out", "declined", "gave_up", "refused", "broken"):
         print(f"buyers: {name:23} {seen.count(f'buyers_{name}')}")
     print(f"buyers that never got to start  {seen.count('dropped_iterations')}")
+    if seen.crowd.watching:
+        print(f"pages with the map open         {seen.audience}")
     rows = query(f"""
         SELECT status, count(*) FROM event_places WHERE event_id = '{seen.event}'
         GROUP BY status ORDER BY status
@@ -220,12 +230,20 @@ async def main() -> int:
         metavar="HOW_MANY",
         help="let only so many choose places at a time; the others wait in line",
     )
+    parser.add_argument(
+        "--watching",
+        type=int,
+        default=0,
+        metavar="HOW_MANY",
+        help="so many others have the seat map open all the time",
+    )
     options = parser.parse_args()
     crowd = Crowd(
         buyers=options.buyers,
         within_s=options.within,
         seats=options.seats,
         waiting_room=options.waiting_room,
+        watching=options.watching,
     )
     print(f"{crowd.buyers} buyers within {crowd.within_s} s, {crowd.seats} seats", flush=True)
     seen = await let_in(crowd)

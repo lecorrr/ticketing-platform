@@ -28,6 +28,7 @@ from scripts.stand import (
     StandError,
     compose,
     demo_only,
+    rows_of,
     run,
     ticketing,
 )
@@ -155,8 +156,7 @@ class Crowd:
 
 async def pairs_in(event: str) -> list[list[int]]:
     async with httpx.AsyncClient(base_url=SHOP, timeout=20) as api:
-        hall = (await api.get(f"/v1/events/{event}/map")).raise_for_status().json()
-    rows = [[seat[0] for seat in row["seats"]] for part in hall["sections"] for row in part["rows"]]
+        rows = await rows_of(api, event)
     return [row[at : at + 2] for row in rows for at in range(0, len(row), 2)]
 
 

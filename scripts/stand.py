@@ -181,6 +181,12 @@ class Buyer:
         return {"x-order-token": self.token}
 
 
+async def rows_of(api: httpx.AsyncClient, event: str) -> list[list[int]]:
+    """The seats of the hall by their numbers, row by row from the stage."""
+    hall = (await api.get(f"/v1/events/{event}/map")).raise_for_status().json()
+    return [[seat[0] for seat in row["seats"]] for part in hall["sections"] for row in part["rows"]]
+
+
 async def letters_to(outside: httpx.AsyncClient, email: str) -> list[dict[str, Any]]:
     found = await outside.get(f"{MAILPIT}/api/v1/search", params={"query": f'to:"{email}"'})
     found.raise_for_status()
