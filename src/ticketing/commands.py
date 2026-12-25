@@ -33,7 +33,7 @@ log = logging.getLogger("ticketing")
 # none is left on which a request could still be coming when the process ends.
 LEAVING_S = 4
 
-# Twice as many as may follow seat maps (store/live.py), for the requests beside them.
+# Three times as many as may follow seat maps (store/live.py), for the requests beside them.
 _OPEN_FILES = 10_000
 
 

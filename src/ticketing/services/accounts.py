@@ -1,6 +1,5 @@
 """An organiser's staff: who is invited, what they may do and when that ends."""
 
-import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from uuid import UUID
@@ -21,8 +20,6 @@ from ticketing.db.models import AuditEntry, Organiser, Staff
 from ticketing.db.session import Database, violated
 from ticketing.security.passwords import Passwords
 from ticketing.security.tokens import InvitationTokens
-
-log = logging.getLogger(__name__)
 
 INVITATION_LIFETIME = timedelta(hours=72)
 

@@ -93,18 +93,6 @@ async def give_to(
     )
 
 
-async def of_order(session: AsyncSession, order_id: UUID, *, status: str) -> list[int]:
-    """The places an order has in this status, locked."""
-    return list(
-        await session.scalars(
-            select(EventPlace.place)
-            .where(EventPlace.order_id == order_id, EventPlace.status == status)
-            .order_by(EventPlace.place)
-            .with_for_update()
-        )
-    )
-
-
 async def free(
     session: AsyncSession, order_id: UUID, places: Sequence[int] | None = None
 ) -> list[int]:
