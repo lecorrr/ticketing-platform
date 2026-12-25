@@ -4,7 +4,7 @@
 #               never shipped
 #   web         Caddy with its configuration and the shop's pages
 
-FROM python:3.13.18-slim-trixie AS build
+FROM python:3.15.2-slim-trixie AS build
 # The same version the lock was written with.
 RUN pip install --no-cache-dir --disable-pip-version-check --root-user-action=ignore uv==0.11.32
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never \
@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-default-groups --no-editable
 
 
-FROM python:3.13.18-slim-trixie AS program
+FROM python:3.15.2-slim-trixie AS program
 RUN groupadd --gid 10001 ticketing \
     && useradd --uid 10001 --gid ticketing --no-create-home --shell /usr/sbin/nologin ticketing
 # The base image comes without compiled files, and on a read-only disk nothing can keep them. Every
