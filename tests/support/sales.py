@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -62,6 +62,15 @@ class Purchase:
         await self.shop.providers.pay(form, outcome)
         await self.shop.worker.payments.handle_callbacks()
         return form
+
+    async def refund(
+        self, places: list[int] | None = None, key: UUID | None = None
+    ) -> httpx.Response:
+        return await self.show.organiser.owner.post(
+            f"/v1/organiser/orders/{self.id}/refunds",
+            {"places": places},
+            headers={"idempotency-key": str(key or uuid4())},
+        )
 
     async def own(self) -> dict[str, Any]:
         """The order as the organiser sees it, with payments, refunds and receipts."""

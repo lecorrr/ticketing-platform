@@ -1,0 +1,161 @@
+import asyncio
+from collections.abc import AsyncIterator
+from uuid import UUID, uuid4
+
+import pytest
+
+from tests.support.clock import Clock
+from tests.support.people import Organiser
+from tests.support.sales import Purchase, Shop
+from tests.support.shows import order, put_on
+from tests.support.simulators import Providers
+from ticketing.container import Container
+from ticketing.core.access import Role
+
+BOTH = pytest.mark.parametrize("provider", ["liqpay", "monobank"])
+
+
+@pytest.fixture(autouse=True)
+async def _everything_adds_up(worker: Container) -> AsyncIterator[None]:
+    yield
+    _, broken = await worker.reports.verify()
+    assert not broken
+
+
+async def send(shop: Shop, organiser: Organiser, purchase: Purchase) -> None:
+    for refund in (await purchase.own())["refunds"]:
+        await shop.worker.refunds.send(organiser.id, UUID(refund["id"]))
+
+
+def given_back(providers: Providers, purchase: Purchase, payment: dict[str, object]) -> int:
+    """By the provider's own books."""
+    found = providers.simulators.bank.by_reference(str(payment["provider"]), str(payment["id"]))
+    assert found is not None
+    return found.refunded_kop
+
+
+@BOTH
+async def test_one_ticket_goes_back_and_its_place_is_on_sale_again(
+    organiser: Organiser, shop: Shop, provider: str
+) -> None:
+    show = await put_on(organiser)
+    purchase = await shop.buy(show, [1, 2], provider=provider)
+    answer = await purchase.refund([2])
+    assert answer.status_code == 202, answer.text
+    assert (answer.json()["tickets_kop"], answer.json()["fee_kop"]) == (50000, 2500)
+    seen = await purchase.see()
+    assert seen["status"] == "paid"
+    assert [line["ticket_status"] for line in seen["lines"]] == ["valid", "void"]
+    assert (await order(shop.api, show, places=[2])).status_code == 201, "place 2 is still taken"
+    await send(shop, organiser, purchase)
+    own = await purchase.own()
+    assert own["refunds"][0]["status"] == "succeeded"
+    assert given_back(shop.providers, purchase, own["payments"][0]) == 52500
+
+
+async def test_the_whole_order_goes_back(organiser: Organiser, shop: Shop) -> None:
+    purchase = await shop.buy(await put_on(organiser), [1, 2])
+    assert (await purchase.refund()).status_code == 202
+    assert (await purchase.see())["status"] == "refunded"
+    again = await purchase.refund()
+    assert (again.status_code, again.json()["code"]) == (409, "conflict")
+
+
+async def test_a_refund_asked_for_twice_is_made_once(organiser: Organiser, shop: Shop) -> None:
+    purchase = await shop.buy(await put_on(organiser), [1, 2])
+    key = uuid4()
+    answers = await asyncio.gather(*(purchase.refund([1], key) for _ in range(5)))
+    assert {answer.status_code for answer in answers} == {202}
+    assert len({answer.json()["id"] for answer in answers}) == 1
+    other = await purchase.refund([2], key)
+    assert (other.status_code, other.json()["code"]) == (422, "invalid_request")
+
+
+async def test_two_people_refund_the_same_ticket_at_once(organiser: Organiser, shop: Shop) -> None:
+    purchase = await shop.buy(await put_on(organiser), [1, 2])
+    answers = await asyncio.gather(*(purchase.refund([1]) for _ in range(5)))
+    assert sorted(answer.status_code for answer in answers) == [202, 409, 409, 409, 409]
+
+
+@BOTH
+async def test_a_refund_whose_answer_is_lost_is_not_sent_twice(
+    organiser: Organiser, shop: Shop, clock: Clock, provider: str
+) -> None:
+    """The provider has given the money back and the program does not know. Sending the request
+    again would give it back a second time."""
+    purchase = await shop.buy(await put_on(organiser), [1, 2], provider=provider)
+    await purchase.refund([1])
+    shop.providers.faults(lost_answers=1)
+    await send(shop, organiser, purchase)
+    assert (await purchase.own())["refunds"][0]["status"] == "sent"
+    shop.providers.faults(lost_answers=0)
+    clock.forward(minutes=2)
+    await send(shop, organiser, purchase)
+    own = await purchase.own()
+    assert own["refunds"][0]["status"] == "succeeded"
+    assert given_back(shop.providers, purchase, own["payments"][0]) == 52500
+
+
+async def test_a_refund_that_never_arrived_is_sent_again(
+    organiser: Organiser, shop: Shop, clock: Clock
+) -> None:
+    purchase = await shop.buy(await put_on(organiser), [1])
+    await purchase.refund()
+    shop.providers.faults(down=["monobank"])
+    await send(shop, organiser, purchase)
+    assert (await purchase.own())["refunds"][0]["status"] == "sent"
+    shop.providers.faults(down=[])
+    clock.forward(minutes=2)
+    await send(shop, organiser, purchase)
+    own = await purchase.own()
+    assert own["refunds"][0]["status"] == "succeeded"
+    assert given_back(shop.providers, purchase, own["payments"][0]) == 52500
+
+
+@BOTH
+async def test_a_refund_that_takes_its_time(
+    organiser: Organiser, shop: Shop, clock: Clock, provider: str
+) -> None:
+    shop.providers.faults(slow_refunds=1)
+    purchase = await shop.buy(await put_on(organiser), [1], provider=provider)
+    await purchase.refund()
+    await send(shop, organiser, purchase)
+    assert (await purchase.own())["refunds"][0]["status"] == "sent"
+    clock.forward(minutes=2)
+    await send(shop, organiser, purchase)
+    own = await purchase.own()
+    assert own["refunds"][0]["status"] == "succeeded"
+    assert given_back(shop.providers, purchase, own["payments"][0]) == 52500
+
+
+@BOTH
+async def test_two_refunds_of_one_payment_go_one_after_the_other(
+    organiser: Organiser, shop: Shop, clock: Clock, provider: str
+) -> None:
+    purchase = await shop.buy(await put_on(organiser), [1, 2], provider=provider)
+    shop.providers.faults(slow_refunds=1)
+    await purchase.refund([1])
+    await send(shop, organiser, purchase)
+    await purchase.refund([2])
+    await send(shop, organiser, purchase)
+    assert [r["status"] for r in (await purchase.own())["refunds"]] == ["sent", "requested"]
+    for _ in range(3):
+        clock.forward(minutes=5)
+        await send(shop, organiser, purchase)
+    own = await purchase.own()
+    assert [refund["status"] for refund in own["refunds"]] == ["succeeded", "succeeded"]
+    assert given_back(shop.providers, purchase, own["payments"][0]) == 105000
+
+
+async def test_only_those_who_may_refund_do(organiser: Organiser, shop: Shop) -> None:
+    purchase = await shop.buy(await put_on(organiser), [1])
+    path = f"/v1/organiser/orders/{purchase.id}/refunds"
+    key = {"idempotency-key": str(uuid4())}
+    for role in (Role.MANAGER, Role.DOOR):
+        person = await organiser.member(role)
+        assert (await person.post(path, {}, headers=key)).status_code == 403
+    stale = await organiser.member(Role.FINANCE, fresh=False)
+    answer = await stale.post(path, {}, headers=key)
+    assert (answer.status_code, answer.json()["code"]) == (403, "second_factor_needed")
+    finance = await organiser.member(Role.FINANCE)
+    assert (await finance.post(path, {}, headers=key)).status_code == 202
