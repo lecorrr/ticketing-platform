@@ -45,8 +45,24 @@ class PlacesTakenError(ConflictError):
         self.places = tuple(places)
 
 
+class SoldOutError(ConflictError):
+    code = "sold_out"
+
+
+class BuyerLimitError(ConflictError):
+    """This buyer has as many places as the organiser allows one person."""
+
+    code = "buyer_limit"
+
+
 class SaleClosedError(ConflictError):
     code = "sale_closed"
+
+
+class PassNeededError(PermissionDeniedError):
+    """The event has a waiting room, and this visitor has not been let in."""
+
+    code = "pass_needed"
 
 
 class TooManyRequestsError(TicketingError):

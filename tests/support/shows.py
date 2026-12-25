@@ -5,6 +5,8 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+import httpx
+
 from tests.support.people import Organiser
 
 PLAN: list[dict[str, Any]] = [
@@ -18,6 +20,7 @@ PLAN: list[dict[str, Any]] = [
     },
     {"name": "Фан-зона", "standing": 50},
 ]
+SEATS = [*range(1, 6), *range(7, 12), *range(13, 23), *range(24, 34)]
 
 
 @dataclass(frozen=True)
@@ -59,3 +62,41 @@ async def put_on(organiser: Organiser, **changes: Any) -> Show:
     assert published.status_code == 204, published.text
     zones = (await owner.get(f"/v1/organiser/events/{event_id}")).json()["zones"]
     return Show(organiser, UUID(event_id), UUID(zones[0]["id"]), UUID(zones[1]["id"]))
+
+
+async def order(
+    api: httpx.AsyncClient,
+    show: Show,
+    *,
+    places: list[int] | None = None,
+    zone: UUID | None = None,
+    quantity: int = 0,
+    email: str | None = None,
+    key: UUID | None = None,
+    visitor_pass: str | None = None,
+) -> httpx.Response:
+    body: dict[str, Any] = {"email": email or f"{uuid4().hex}@example.com", "name": "Леся Українка"}
+    body |= {"places": places} if places else {"zone_id": str(zone), "quantity": quantity}
+    headers = {"idempotency-key": str(key or uuid4())}
+    if visitor_pass:
+        headers["x-pass"] = visitor_pass
+    return await api.post(f"/v1/events/{show.id}/orders", json=body, headers=headers)
+
+
+async def see(api: httpx.AsyncClient, made: httpx.Response) -> dict[str, Any]:
+    """The order as its buyer sees it."""
+    answer = await api.get(
+        f"/v1/orders/{made.json()['id']}", headers={"x-order-token": made.json()["token"]}
+    )
+    assert answer.status_code == 200, answer.text
+    found: dict[str, Any] = answer.json()
+    return found
+
+
+def taken_places(availability: dict[str, Any]) -> set[int]:
+    import base64
+
+    bits = base64.b64decode(availability["taken"])
+    return {
+        byte * 8 + bit for byte, value in enumerate(bits) for bit in range(8) if value >> bit & 1
+    }

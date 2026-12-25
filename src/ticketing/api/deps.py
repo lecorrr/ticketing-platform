@@ -5,14 +5,16 @@ thread, and under load that costs more than the function does.
 """
 
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import Depends, Request
+from fastapi import Depends, Header, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ticketing.container import Container
 from ticketing.core.access import FRESH_SECOND_FACTOR, Permission, Principal
 from ticketing.core.errors import (
     AuthenticationError,
+    NotFoundError,
     PermissionDeniedError,
     SecondFactorNeededError,
 )
@@ -67,3 +69,18 @@ class Allowed:
                 raise SecondFactorNeededError("give a code from your authenticator app first")
             await container.sessions.refuse_ended(principal)
         return principal
+
+
+class OrderOwner:
+    """The rule of a buyer's route: the request carries the order's own token. A wrong token and
+    an order that does not exist get the same answer."""
+
+    async def __call__(
+        self,
+        container: Wired,
+        order_id: UUID,
+        x_order_token: Annotated[str, Header(max_length=100)] = "",
+    ) -> UUID:
+        if not container.order_tokens.matches(x_order_token, order_id):
+            raise NotFoundError("no such order")
+        return order_id

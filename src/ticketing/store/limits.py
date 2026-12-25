@@ -34,6 +34,7 @@ SIGN_IN_TO_ACCOUNT = Limit("sign-in:account", 10, 900)
 SECOND_FACTOR = Limit("second-factor", 5, 300)
 INVITATION = Limit("invitation", 10, 900)
 JOIN_QUEUE = Limit("queue:join", 30, 60)
+MAKE_ORDER = Limit("order:make", 20, 60)
 
 
 class Limiter:

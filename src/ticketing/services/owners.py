@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ticketing.core.errors import NotFoundError
-from ticketing.db import events
+from ticketing.db import events, orders
 from ticketing.db.session import Database
 
 _MOST = 50_000
@@ -22,6 +22,9 @@ class Owners:
 
     async def of_event(self, event_id: UUID) -> UUID:
         return await self._find(event_id, events.organiser_of_event, "event")
+
+    async def of_order(self, order_id: UUID) -> UUID:
+        return await self._find(order_id, orders.organiser_of_order, "order")
 
     async def _find(
         self,

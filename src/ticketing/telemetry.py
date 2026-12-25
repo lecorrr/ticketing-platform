@@ -68,6 +68,18 @@ class Metrics:
             buckets=_FAST,
             registry=self.registry,
         )
+        self.holds = Counter(
+            "ticketing_holds_total",
+            "Attempts to hold places, by how they ended",
+            ["outcome"],
+            registry=self.registry,
+        )
+        self.places = Counter(
+            "ticketing_places_total",
+            "Places that changed hands",
+            ["change"],
+            registry=self.registry,
+        )
         self.waiting = Counter(
             "ticketing_waiting_room_total",
             "Visitors of waiting rooms",

@@ -3,7 +3,7 @@ organiser without a payment provider's keys."""
 
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import cached_property
 
 import httpx
@@ -14,10 +14,11 @@ from ticketing.db.session import Database
 from ticketing.security.keys import KeyRing
 from ticketing.security.passwords import Passwords
 from ticketing.security.seal import SecretBox
-from ticketing.security.tokens import AccessTokens, InvitationTokens, Passes
+from ticketing.security.tokens import AccessTokens, InvitationTokens, ObjectTokens, Passes
 from ticketing.services.accounts import AccountService
 from ticketing.services.catalogue import Catalogue
 from ticketing.services.events import EventService
+from ticketing.services.orders import OrderService
 from ticketing.services.owners import Owners
 from ticketing.services.sessions import SessionService
 from ticketing.services.waiting import WaitingService
@@ -90,6 +91,10 @@ class Container:
         return AccessTokens(self._keys)
 
     @cached_property
+    def order_tokens(self) -> ObjectTokens:
+        return ObjectTokens(self._keys, "order")
+
+    @cached_property
     def invitations(self) -> InvitationTokens:
         return InvitationTokens(self._keys)
 
@@ -140,4 +145,16 @@ class Container:
             passes=self.passes,
             metrics=self.metrics,
             clock=self.clock,
+        )
+
+    @cached_property
+    def orders(self) -> OrderService:
+        return OrderService(
+            database=self.database,
+            owners=self.owners,
+            waiting=self.waiting,
+            live=self.live,
+            metrics=self.metrics,
+            clock=self.clock,
+            hold=timedelta(minutes=self.settings.hold_minutes),
         )

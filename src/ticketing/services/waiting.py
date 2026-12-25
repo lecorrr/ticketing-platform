@@ -7,7 +7,9 @@ from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 from ticketing.core.errors import (
+    AuthenticationError,
     ConflictError,
+    PassNeededError,
     SaleClosedError,
 )
 from ticketing.core.waiting import estimate_wait_s, poll_after_s
@@ -111,3 +113,20 @@ class WaitingService:
         if event.status != "published":
             raise SaleClosedError("this event is cancelled")
         return event
+
+    def check_pass(self, event: Event, token: str | None) -> Pass | None:
+        """The visitor's pass, where the event needs one."""
+        if not event.waiting_room:
+            return None
+        if not token:
+            raise PassNeededError("wait for your turn first")
+        try:
+            visitor_pass = self._passes.read(token, now=self._clock())
+        except AuthenticationError as error:
+            raise PassNeededError("your time to choose places is over; join again") from error
+        if visitor_pass.event_id != event.id:
+            raise PassNeededError("this pass is for another event")
+        return visitor_pass
+
+    async def leave(self, visitor_pass: Pass) -> None:
+        await self._room.leave(visitor_pass.event_id, visitor_pass.pass_id)
