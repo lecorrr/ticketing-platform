@@ -1,6 +1,6 @@
 """An organiser's halls and events, from the first draft to the end of the sale."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -14,9 +14,10 @@ from ticketing.core.access import Principal
 from ticketing.core.errors import ConflictError, InvalidRequestError, NotFoundError
 from ticketing.core.plan import number_places, sections_from
 from ticketing.core.zones import ZoneSpec, assign_zones
-from ticketing.db import events, people
+from ticketing.db import events, people, places
 from ticketing.db.models import Event, Hall, Organiser, Zone
 from ticketing.db.session import Database, violated
+from ticketing.store.live import LiveMap
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,8 +43,9 @@ class EventSpec:
 
 
 class EventService:
-    def __init__(self, *, database: Database, clock: Callable[[], datetime]) -> None:
+    def __init__(self, *, database: Database, live: LiveMap, clock: Callable[[], datetime]) -> None:
         self._database = database
+        self._live = live
         self._clock = clock
 
     async def add_hall(self, principal: Principal, spec: HallSpec) -> UUID:
@@ -147,6 +149,27 @@ class EventService:
                 event.status = "published"
                 event.published_at = self._clock()
                 await self._record(session, principal, "event_published", event.id)
+
+    async def block(
+        self, principal: Principal, event_id: UUID, wanted: Sequence[int], *, blocked: bool
+    ) -> list[int]:
+        """Keep places out of the sale, for guests or behind a camera, or put them back."""
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            event = await _locked(session, event_id)
+            changed = await places.set_blocked(session, event.id, wanted, blocked=blocked)
+            if changed:
+                await self._record(
+                    session,
+                    principal,
+                    "places_blocked" if blocked else "places_unblocked",
+                    event.id,
+                    {"places": changed},
+                )
+        if blocked:
+            await self._live.announce(event_id, taken=changed)
+        else:
+            await self._live.announce(event_id, freed=changed)
+        return changed
 
     async def page(
         self, principal: Principal, *, before: tuple[datetime, UUID] | None, how_many: int

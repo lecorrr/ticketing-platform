@@ -13,7 +13,7 @@ import pytest
 from tests.integration.conftest import NewOrganiser
 from tests.support.clock import Clock
 from tests.support.people import Organiser
-from tests.support.shows import PLAN, SEATS, order, put_on
+from tests.support.shows import PLAN, SEATS, order, put_on, taken_places
 from tests.support.statements import statements
 from ticketing.container import Container
 from ticketing.core.errors import BusyError
@@ -122,6 +122,25 @@ async def test_what_is_on_is_listed_by_date_and_page_by_page(
             break
     assert len(set(listed)) == len(listed)
     assert listed[-3:] == ids
+
+
+async def test_places_for_guests_are_not_for_sale(
+    organiser: Organiser, api: httpx.AsyncClient
+) -> None:
+    show = await put_on(organiser)
+    path = f"/v1/organiser/events/{show.id}/blocked-places"
+    done = await organiser.owner.post(path, {"places": [1, 2], "blocked": True})
+    assert done.json() == {"places": [1, 2]}
+    assert (await order(api, show, places=[1])).json()["code"] == "places_taken"
+    availability = (await api.get(f"/v1/events/{show.id}/availability")).json()
+    assert {1, 2} <= taken_places(availability)
+    await organiser.owner.post(path, {"places": [1], "blocked": False})
+    bought = await order(api, show, places=[1])
+    assert bought.status_code == 201
+    # A place that somebody has is not taken away from them.
+    assert (await organiser.owner.post(path, {"places": [1], "blocked": True})).json() == {
+        "places": []
+    }
 
 
 async def test_a_map_does_not_change_and_can_be_kept(

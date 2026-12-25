@@ -195,3 +195,13 @@ async def test_looking_at_an_order_again_costs_little(
         again = await api.get(f"/v1/orders/{made['id']}", headers=token)
     assert (again.status_code, again.json()) == (200, first.json())
     assert len(sent) == 4, "whose rows to show, the order with its event, places, payments"
+
+
+async def test_blocked_places_are_not_sold(organiser: Organiser, api: httpx.AsyncClient) -> None:
+    show = await put_on(organiser)
+    path = f"/v1/organiser/events/{show.id}/blocked-places"
+    blocked = await organiser.owner.post(path, {"places": [1, 2], "blocked": True})
+    assert blocked.json()["places"] == [1, 2]
+    assert (await order(api, show, places=[1])).status_code == 409
+    await organiser.owner.post(path, {"places": [1], "blocked": False})
+    assert (await order(api, show, places=[1])).status_code == 201

@@ -120,6 +120,25 @@ async def free(
     return sorted(freed)
 
 
+async def set_blocked(
+    session: AsyncSession, event_id: UUID, places: Sequence[int], *, blocked: bool
+) -> list[int]:
+    """Take places out of the sale or put them back. Held and sold ones stay as they are."""
+    before, after = ("free", "blocked") if blocked else ("blocked", "free")
+    changed = await session.scalars(
+        update(EventPlace)
+        .where(
+            EventPlace.event_id == event_id,
+            EventPlace.place.in_(places),
+            EventPlace.status == before,
+        )
+        .values(status=after)
+        .returning(EventPlace.place)
+        .execution_options(synchronize_session=False)
+    )
+    return sorted(changed)
+
+
 async def availability(session: AsyncSession, event_id: UUID) -> tuple[list[int], dict[UUID, int]]:
     """The numbers of the places that are not free, and how many are free in each zone."""
     taken = await session.scalars(

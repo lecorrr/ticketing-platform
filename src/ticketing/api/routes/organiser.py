@@ -85,8 +85,17 @@ class NewEvent(Body):
     zones: Annotated[list[NewZone], Field(min_length=1, max_length=50)]
 
 
+class Blocking(Body):
+    places: Annotated[list[int], Field(min_length=1, max_length=2000)]
+    blocked: bool
+
+
 class Created(Answer):
     id: UUID
+
+
+class ChangedPlaces(Answer):
+    places: list[int]
 
 
 class EventLine(Answer):
@@ -193,3 +202,11 @@ async def own_event(event_id: UUID, principal: EventReader, container: Wired) ->
 @router.post("/events/{event_id}/publish", status_code=status.HTTP_204_NO_CONTENT)
 async def publish(event_id: UUID, principal: EventWriter, container: Wired) -> None:
     await container.events.publish(principal, event_id)
+
+
+@router.post("/events/{event_id}/blocked-places")
+async def block(
+    event_id: UUID, body: Blocking, principal: EventWriter, container: Wired
+) -> ChangedPlaces:
+    changed = await container.events.block(principal, event_id, body.places, blocked=body.blocked)
+    return ChangedPlaces(places=changed)

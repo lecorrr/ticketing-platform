@@ -135,7 +135,7 @@ class Container:
 
     @cached_property
     def events(self) -> EventService:
-        return EventService(database=self.database, clock=self.clock)
+        return EventService(database=self.database, live=self.live, clock=self.clock)
 
     @cached_property
     def waiting(self) -> WaitingService:
