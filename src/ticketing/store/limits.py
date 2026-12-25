@@ -35,6 +35,7 @@ SECOND_FACTOR = Limit("second-factor", 5, 300)
 INVITATION = Limit("invitation", 10, 900)
 JOIN_QUEUE = Limit("queue:join", 30, 60)
 MAKE_ORDER = Limit("order:make", 20, 60)
+START_PAYMENT = Limit("payment:start", 10, 60)
 
 
 class Limiter:

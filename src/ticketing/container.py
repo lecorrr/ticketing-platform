@@ -24,8 +24,10 @@ from ticketing.security.tokens import AccessTokens, InvitationTokens, ObjectToke
 from ticketing.services.accounts import AccountService
 from ticketing.services.catalogue import Catalogue
 from ticketing.services.events import EventService
+from ticketing.services.links import Links
 from ticketing.services.orders import OrderService
 from ticketing.services.owners import Owners
+from ticketing.services.payments import PaymentService
 from ticketing.services.sessions import SessionService
 from ticketing.services.waiting import WaitingService
 from ticketing.store.client import open_redis
@@ -202,4 +204,19 @@ class Container:
             metrics=self.metrics,
             clock=self.clock,
             hold=timedelta(minutes=self.settings.hold_minutes),
+        )
+
+    @cached_property
+    def links(self) -> Links:
+        return Links(self.settings.public_url, self.order_tokens)
+
+    @cached_property
+    def payments(self) -> PaymentService:
+        return PaymentService(
+            database=self.database,
+            providers=self.providers,
+            links=self.links,
+            clock=self.clock,
+            callback_url=self.settings.callback_url or self.settings.public_url,
+            time_to_pay=timedelta(minutes=self.settings.payment_minutes),
         )

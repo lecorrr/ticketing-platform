@@ -11,7 +11,7 @@ from ticketing import __version__
 from ticketing.api import problems
 from ticketing.api.gate import Gate
 from ticketing.api.middleware import BodyLimit, RequestContext
-from ticketing.api.routes import health, orders, organiser, public, staff
+from ticketing.api.routes import health, orders, organiser, payments, public, staff
 from ticketing.container import Container
 
 log = logging.getLogger(__name__)
@@ -21,6 +21,8 @@ ROUTERS = (
     health.router,
     public.router,
     orders.router,
+    payments.router,
+    payments.callbacks,
     staff.router,
     organiser.router,
 )
@@ -34,6 +36,8 @@ def create_app(build: Callable[[], Container]) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await container.wait_for_database()
+        # Read now, so that a missing key stops the start and not somebody's payment.
+        log.info("payment providers", extra={"providers": container.payments.available})
         listening = asyncio.create_task(container.live.run(), name="live maps")
         listening.add_done_callback(_report_death)
         log.info("started", extra={"environment": container.settings.environment})

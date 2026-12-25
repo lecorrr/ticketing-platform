@@ -13,6 +13,7 @@ import pytest
 
 from tests.support.clock import Clock
 from tests.support.people import Organiser, add_member
+from tests.support.sales import Shop
 from tests.support.settings import DATABASE, make_settings
 from tests.support.simulators import Providers
 from ticketing.api.app import create_app
@@ -81,6 +82,15 @@ def all_providers() -> Providers:
     return Providers()
 
 
+@pytest.fixture
+def providers(all_providers: Providers) -> Providers:
+    """With nothing going wrong, until a test says what should."""
+    from simulators.faults import Faults
+
+    all_providers.simulators.trouble.faults = Faults()
+    return all_providers
+
+
 @pytest.fixture(scope="session")
 async def worker(migrated: str, clock: Clock, all_providers: Providers) -> AsyncIterator[Container]:
     """The program as the jobs run it, with the worker's rights in the database."""
@@ -135,6 +145,11 @@ def new_organiser(worker: Container, web: Container, api: httpx.AsyncClient) -> 
 @pytest.fixture
 async def organiser(new_organiser: NewOrganiser) -> Organiser:
     return await new_organiser()
+
+
+@pytest.fixture
+def shop(api: httpx.AsyncClient, worker: Container, providers: Providers) -> Shop:
+    return Shop(api, worker, providers)
 
 
 @pytest.fixture(autouse=True)
