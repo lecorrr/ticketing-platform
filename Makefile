@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help env up observe down smoke pages destroy install services services-down \
+.PHONY: help env up observe down smoke pages load destroy install services services-down \
 	check lint types test format doctor
 
 -include .env
@@ -13,6 +13,11 @@ TEST_COMPOSE := docker compose --file compose.test.yaml
 TEST_PROCESSES ?= 4
 SHELLCHECK := uvx --quiet --from shellcheck-py==0.11.0.1 shellcheck
 
+BUYERS ?= 600
+WITHIN ?= 30
+SEATS ?= 3000
+WAITING_ROOM ?= 0
+
 help:
 	@echo "On a laptop"
 	@echo "  env            write .env with new passwords and keys"
@@ -20,6 +25,7 @@ help:
 	@echo "  observe        the same with Prometheus, Grafana and Jaeger beside it, from now on"
 	@echo "  smoke          one buyer and one organiser, from the invitation to the refund"
 	@echo "  pages          the shop's pages in a real browser (downloads one, 280 MB)"
+	@echo "  load           a crowd: BUYERS=2000 WITHIN=30 SEATS=3000 WAITING_ROOM=75"
 	@echo "  down           stop everything; the data is kept"
 	@echo "  destroy        give back all the disk and memory this project has taken"
 	@echo
@@ -77,6 +83,10 @@ pages:
 		|| uv run --group browser playwright install --only-shell chromium
 	uv run --group browser mypy tests/browser/*.py
 	uv run --group browser pytest tests/browser -m browser
+
+load:
+	uv run python -m scripts.load --buyers $(BUYERS) --within $(WITHIN) --seats $(SEATS) \
+		--waiting-room $(WAITING_ROOM)
 
 destroy:
 	scripts/destroy.sh

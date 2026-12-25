@@ -64,6 +64,22 @@ services:
     depends_on:
       web: {condition: service_healthy}
 
+  # A crowd: make load. Every buyer has an address of their own, which this one container passes
+  # on. So does scripts/drill.py from outside, whose address is the network's own.
+  load:
+    <<: *local-tool
+    profiles: [load]
+    image: grafana/k6:2.4.0
+    restart: "no"
+    volumes: ["./load:/load:ro"]
+    tmpfs: [/tmp]
+    networks:
+      outside: {ipv4_address: "${SUBNET:-172.31.250}.20"}
+
+  web:
+    environment:
+      PROXIES_IN_FRONT: ${SUBNET:-172.31.250}.20/32 ${SUBNET:-172.31.250}.1/32
+
   api:
     depends_on:
       simulators: {condition: service_healthy}
