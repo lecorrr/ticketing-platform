@@ -9,7 +9,7 @@ from ticketing import __version__
 from ticketing.api import problems
 from ticketing.api.gate import Gate
 from ticketing.api.middleware import BodyLimit, RequestContext
-from ticketing.api.routes import health, staff
+from ticketing.api.routes import health, organiser, public, staff
 from ticketing.container import Container
 
 log = logging.getLogger(__name__)
@@ -17,7 +17,9 @@ log = logging.getLogger(__name__)
 MAX_BODY_BYTES = 512 * 1024
 ROUTERS = (
     health.router,
+    public.router,
     staff.router,
+    organiser.router,
 )
 
 

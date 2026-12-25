@@ -5,7 +5,7 @@ import binascii
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, StringConstraints
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, StringConstraints
 
 from ticketing.core.errors import InvalidRequestError
 
@@ -37,6 +37,7 @@ Name = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\r\n]+$"),
 ]
+Moment = AwareDatetime
 
 
 def write_cursor(at: datetime, last: object) -> str:

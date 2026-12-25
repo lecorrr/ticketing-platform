@@ -15,6 +15,7 @@ from ticketing.security.passwords import Passwords
 from ticketing.security.seal import SecretBox
 from ticketing.security.tokens import AccessTokens, InvitationTokens
 from ticketing.services.accounts import AccountService
+from ticketing.services.events import EventService
 from ticketing.services.sessions import SessionService
 from ticketing.store.client import open_redis
 from ticketing.store.limits import Limiter
@@ -104,3 +105,7 @@ class Container:
             invitations=self.invitations,
             clock=self.clock,
         )
+
+    @cached_property
+    def events(self) -> EventService:
+        return EventService(database=self.database, clock=self.clock)
