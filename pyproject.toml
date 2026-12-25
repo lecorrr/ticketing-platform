@@ -69,6 +69,7 @@ module-name = "ticketing"
 line-length = 100
 target-version = "py313"
 src = ["src", "."]
+extend-exclude = ["mutants"]
 
 [tool.ruff.lint]
 select = [
@@ -134,6 +135,13 @@ markers = [
 ]
 filterwarnings = ["error"]
 
+# `make mutate`: the rules about money, places and time, without the database around them.
+[tool.mutmut]
+source_paths = ["src/"]
+only_mutate = ["src/ticketing/core/*"]
+pytest_add_cli_args_test_selection = ["tests/unit/"]
+also_copy = ["simulators/", "tests/", "web/"]
+
 [tool.coverage.run]
 branch = true
 concurrency = ["thread", "greenlet"]  # SQLAlchemy's async sessions run in greenlets
@@ -145,6 +153,7 @@ sigterm = true
 omit = ["*/ticketing/db/migrations/*"]
 
 [tool.coverage.report]
+fail_under = 94
 show_missing = true
 skip_covered = true
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]

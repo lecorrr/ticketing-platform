@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help env up observe down smoke pages load drill accident destroy install \
-	services services-down check lint types test contract format plans alerts doctor deploy \
-	rollback backup restore
+	services services-down check lint types test contract format plans alerts mutate doctor \
+	deploy rollback backup restore
 
 -include .env
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
@@ -42,6 +42,7 @@ help:
 	@echo "  contract       ask the real payment providers what the tests ask the simulators"
 	@echo "  plans          read the query plans on a database with 285,600 orders"
 	@echo "  alerts         test the alert rules"
+	@echo "  mutate         break the core on purpose, line by line, and see if a test notices"
 	@echo
 	@echo "On a server (docs/runbook.md)"
 	@echo "  env            write .env for a server, to be filled in: FOR=server"
@@ -154,6 +155,17 @@ plans:
 alerts:
 	docker run --rm --network none --volume "$(CURDIR)/deploy/observability:/rules:ro" \
 		--workdir /rules --entrypoint promtool $(PROMETHEUS) test rules alerts.test.yml
+
+# So many breakages may go unnoticed. Each has been looked at: 24 change a wording or nothing at
+# all, 7 are in constructors that only the integration tests use. The number only goes down.
+UNNOTICED := 31
+
+mutate:
+	uv run --group mutation mutmut run
+	uv run --group mutation mutmut results > mutants/unnoticed.txt
+	@cat mutants/unnoticed.txt
+	@test "$$(wc -l < mutants/unnoticed.txt)" -le $(UNNOTICED) || { \
+		echo "More than $(UNNOTICED) go unnoticed. To see one: uv run mutmut show NAME"; exit 1; }
 
 # --- on a server ---------------------------------------------------------------------------------
 

@@ -26,6 +26,7 @@ jobs:
           version: "0.11.32"
       - run: make install services
       - run: make check
+      - run: make mutate
       - run: make alerts
       # Nothing here runs with a server's settings, so this at least reads them.
       - run: make env FOR=server
