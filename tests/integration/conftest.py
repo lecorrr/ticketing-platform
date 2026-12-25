@@ -14,6 +14,7 @@ import pytest
 from tests.support.clock import Clock
 from tests.support.people import Organiser, add_member
 from tests.support.settings import DATABASE, make_settings
+from tests.support.simulators import Providers
 from ticketing.api.app import create_app
 from ticketing.container import Container
 from ticketing.core.access import Role
@@ -76,26 +77,38 @@ def _present(clock: Clock) -> Iterator[None]:
 
 
 @pytest.fixture(scope="session")
-async def worker(migrated: str, clock: Clock) -> AsyncIterator[Container]:
+def all_providers() -> Providers:
+    return Providers()
+
+
+@pytest.fixture(scope="session")
+async def worker(migrated: str, clock: Clock, all_providers: Providers) -> AsyncIterator[Container]:
     """The program as the jobs run it, with the worker's rights in the database."""
-    container = Container(make_settings("ticketing_worker"), clock=clock)
+    container = Container(
+        make_settings("ticketing_worker"), clock=clock, transport=all_providers.transport
+    )
     await container.redis.flushdb()
     yield container
     await container.close()
 
 
 @pytest.fixture(scope="session")
-async def web(migrated: str, clock: Clock) -> AsyncIterator[Container]:
+async def web(migrated: str, clock: Clock, all_providers: Providers) -> AsyncIterator[Container]:
     """The program as the web processes run it, with the API's rights in the database."""
-    container = Container(make_settings("ticketing_api"), clock=clock)
+    container = Container(
+        make_settings("ticketing_api"), clock=clock, transport=all_providers.transport
+    )
     yield container
     await container.close()
 
 
 @pytest.fixture(scope="session")
-async def api(web: Container, worker: Container) -> AsyncIterator[httpx.AsyncClient]:
+async def api(
+    web: Container, worker: Container, all_providers: Providers
+) -> AsyncIterator[httpx.AsyncClient]:
     app = create_app(lambda: web)
     transport = httpx.ASGITransport(app=app, client=("203.0.113.7", 1234))
+    all_providers.to_program.to = transport
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
 
