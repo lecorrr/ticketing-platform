@@ -43,6 +43,7 @@ jobs:
       - run: make smoke
       - run: make pages
       - run: make drill
+      - run: make backup
       - name: Logs
         if: failure()
         run: docker compose logs --no-color --tail 300
