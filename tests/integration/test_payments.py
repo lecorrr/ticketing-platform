@@ -437,6 +437,19 @@ async def test_a_payment_that_nobody_makes_is_given_up_in_the_end(
     assert (await purchase.own())["payments"][0]["status"] == "expired"
 
 
+async def test_nobody_pays_for_an_event_that_was_cancelled_a_moment_ago(
+    organiser: Organiser, shop: Shop
+) -> None:
+    show = await put_on(organiser)
+    purchase = await shop.hold(show, [1])
+    cancelled = await organiser.owner.post(f"/v1/organiser/events/{show.id}/cancel")
+    assert cancelled.status_code == 202, cancelled.text
+    answer = await shop.api.post(
+        f"/v1/orders/{purchase.id}/payments", json={"provider": "liqpay"}, headers=purchase.headers
+    )
+    assert (answer.status_code, answer.json()["detail"]) == (409, "this event is cancelled")
+
+
 async def test_a_provider_that_is_not_set_up_is_not_offered(
     organiser: Organiser, shop: Shop, web: Container, monkeypatch: pytest.MonkeyPatch
 ) -> None:

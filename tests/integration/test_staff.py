@@ -320,6 +320,23 @@ async def test_two_owners_who_disable_each_other_do_not_leave_nobody(
     assert [await both() for _ in range(10)] == [[204, 401]] * 10
 
 
+async def test_a_token_that_outlives_the_access_moves_no_money_and_lets_nobody_in(
+    organiser: Organiser,
+) -> None:
+    colleague = await organiser.member(Role.OWNER)
+    path = f"/v1/staff/members/{colleague.principal.staff_id}"
+    assert (await organiser.owner.call("DELETE", path)).status_code == 204
+    accomplice = {"email": f"{uuid4().hex}@example.com", "name": "Friend", "role": "owner"}
+    refund = f"/v1/organiser/orders/{uuid4()}/refunds"
+    for attempt in (
+        colleague.post("/v1/staff/members", accomplice),
+        colleague.post(refund, {"places": None}, headers={"idempotency-key": str(uuid4())}),
+        colleague.post(f"/v1/organiser/events/{uuid4()}/cancel"),
+    ):
+        answer = await attempt
+        assert (answer.status_code, answer.json()["code"]) == (401, "unauthenticated")
+
+
 async def test_managing_staff_needs_a_fresh_second_factor(organiser: Organiser) -> None:
     stale = await organiser.member(Role.OWNER, fresh=False)
     refused = await stale.get("/v1/staff/members")

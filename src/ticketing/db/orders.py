@@ -158,3 +158,21 @@ async def void_tickets(
         .execution_options(synchronize_session=False)
     )
     return sorted(voided)
+
+
+async def unsettled_of_event(
+    session: AsyncSession, event_id: UUID, *, after: UUID, how_many: int
+) -> list[UUID]:
+    """Orders that hold places or money, a page at a time."""
+    return list(
+        await session.scalars(
+            select(Order.id)
+            .where(
+                Order.event_id == event_id,
+                Order.status.in_(("reserved", "awaiting_payment", "paid")),
+                Order.id > after,
+            )
+            .order_by(Order.id)
+            .limit(how_many)
+        )
+    )

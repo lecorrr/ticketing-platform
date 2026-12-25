@@ -297,6 +297,47 @@ class RefundService:
                 object_id=refund.id,
             )
 
+    async def refund_event(self, organiser_id: UUID, event_id: UUID) -> int:
+        """Give everybody their money back. Each order is a transaction of its own, so wherever
+        this stops, the next run goes on from there. Returns how many orders were dealt with."""
+        done, last = 0, UUID(int=0)
+        while True:
+            async with self._database.as_organiser(organiser_id) as session:
+                batch = await orders.unsettled_of_event(session, event_id, after=last, how_many=200)
+            if not batch:
+                return done
+            for order_id in batch:
+                try:
+                    await self._refund_cancelled_order(organiser_id, order_id)
+                    done += 1
+                except Exception:
+                    # The others get their money all the same. The next sweep tries this one again,
+                    # and the alert on logged errors brings a person.
+                    log.exception(
+                        "an order of a cancelled event is stuck", extra={"order_id": order_id}
+                    )
+            last = batch[-1]
+
+    async def _refund_cancelled_order(self, organiser_id: UUID, order_id: UUID) -> None:
+        async with self._database.as_organiser(organiser_id) as session:
+            order = await orders.find(session, order_id, lock=True)
+            if order is None:
+                return
+            if order.status in {OrderStatus.RESERVED, OrderStatus.AWAITING_PAYMENT}:
+                # Money that is still on its way will be sent back when it comes.
+                order.status = become(OrderStatus(order.status), OrderStatus.CANCELLED)
+                order.hold_expires_at = None
+                await places.free(session, order.id)
+            elif order.status == OrderStatus.PAID:
+                await self._take_back(
+                    session, order, None, reason=RefundReason.EVENT_CANCELLED, by=None, key=None
+                )
+            else:
+                return
+            await letters.write(
+                session, "event_cancelled", organiser_id=organiser_id, about_id=order.id
+            )
+
 
 def _found_in(report: PaymentReport, refund: Refund, before_kop: int) -> RefundStatus | None:
     """What a provider's report says about our refund; None if it never arrived there."""

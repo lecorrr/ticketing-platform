@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from uuid import UUID, uuid4
 
+import asyncpg
 import pytest
 
 from tests.support.clock import Clock
@@ -181,3 +182,34 @@ async def test_only_those_who_may_refund_do(organiser: Organiser, shop: Shop) ->
     assert (answer.status_code, answer.json()["code"]) == (403, "second_factor_needed")
     finance = await organiser.member(Role.FINANCE)
     assert (await finance.post(path, {}, headers=key)).status_code == 202
+
+
+async def test_a_cancelled_event_gives_everybody_everything_back(
+    organiser: Organiser, shop: Shop, superuser: asyncpg.Connection
+) -> None:
+    show = await put_on(organiser)
+    paid = [await shop.buy(show, [1, 2]), await shop.buy(show, [3], provider="liqpay")]
+    paying = await shop.hold(show, [4])
+    form = await paying.form("monobank")
+    choosing = await shop.hold(show, [5])
+    cancelled = await organiser.owner.post(f"/v1/organiser/events/{show.id}/cancel")
+    assert cancelled.status_code == 202
+    assert await shop.worker.refunds.refund_event(organiser.id, show.id) == 4
+    assert await shop.worker.refunds.refund_event(organiser.id, show.id) == 0, "it did it again"
+    for purchase in paid:
+        await send(shop, organiser, purchase)
+        assert (await purchase.see())["status"] == "refunded"
+    # Somebody was typing in a card number all that time.
+    await shop.providers.pay(form)
+    await shop.worker.payments.handle_callbacks()
+    await send(shop, organiser, paying)
+    assert (await paying.own())["refunds"][0]["reason"] == "event_cancelled"
+    assert (await choosing.see())["status"] == "cancelled"
+    left = await superuser.fetchval(
+        """SELECT coalesce(sum(abs(total)), 0) FROM (
+               SELECT sum(e.amount_kop) AS total FROM ledger_entries e
+               JOIN ledger_transactions t ON t.id = e.transaction_id
+               WHERE t.event_id = $1 GROUP BY e.account) AS accounts""",
+        show.id,
+    )
+    assert left == 0, "somebody still has money of a cancelled event"

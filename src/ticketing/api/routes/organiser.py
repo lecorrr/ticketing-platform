@@ -20,6 +20,7 @@ router = APIRouter(prefix="/v1/organiser", tags=["organiser"], route_class=Gated
 
 EventReader = Annotated[Principal, Depends(Allowed(Permission.EVENTS_READ))]
 EventWriter = Annotated[Principal, Depends(Allowed(Permission.EVENTS_WRITE))]
+EventCanceller = Annotated[Principal, Depends(Allowed(Permission.EVENTS_CANCEL))]
 
 Label = Annotated[str, Field(min_length=1, max_length=50)]
 
@@ -202,6 +203,12 @@ async def own_event(event_id: UUID, principal: EventReader, container: Wired) ->
 @router.post("/events/{event_id}/publish", status_code=status.HTTP_204_NO_CONTENT)
 async def publish(event_id: UUID, principal: EventWriter, container: Wired) -> None:
     await container.events.publish(principal, event_id)
+
+
+@router.post("/events/{event_id}/cancel", status_code=status.HTTP_202_ACCEPTED)
+async def cancel(event_id: UUID, principal: EventCanceller, container: Wired) -> None:
+    """The sale stops at once. The refunds follow in the background."""
+    await container.events.cancel(principal, event_id)
 
 
 @router.post("/events/{event_id}/blocked-places")

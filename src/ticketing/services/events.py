@@ -16,6 +16,7 @@ from ticketing.core.plan import number_places, sections_from
 from ticketing.core.zones import ZoneSpec, assign_zones
 from ticketing.db import events, people, places
 from ticketing.db.models import Event, Hall, Organiser, Zone
+from ticketing.db.outbox import Topic, announce
 from ticketing.db.session import Database, violated
 from ticketing.store.live import LiveMap
 
@@ -149,6 +150,23 @@ class EventService:
                 event.status = "published"
                 event.published_at = self._clock()
                 await self._record(session, principal, "event_published", event.id)
+
+    async def cancel(self, principal: Principal, event_id: UUID) -> None:
+        """Stop the sale now. A job then gives everybody their money back."""
+        async with self._database.as_organiser(principal.organiser_id) as session:
+            event = await _locked(session, event_id)
+            if event.status == "draft":
+                raise ConflictError("a draft has nothing to cancel")
+            if event.status == "published":
+                event.status = "cancelled"
+                event.cancelled_at = self._clock()
+                await self._record(session, principal, "event_cancelled", event.id)
+                await announce(
+                    session,
+                    Topic.REFUND_EVENT,
+                    organiser_id=principal.organiser_id,
+                    object_id=event.id,
+                )
 
     async def block(
         self, principal: Principal, event_id: UUID, wanted: Sequence[int], *, blocked: bool
