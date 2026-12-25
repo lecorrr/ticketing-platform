@@ -50,6 +50,8 @@ jobs:
       - run: make env install
       # Not the usual one, so whatever does not go by .env fails here.
       - run: sed -i 's/^MAILPIT_PORT=.*/MAILPIT_PORT=8026/' .env
+      # As on a machine with many projects: Docker has no range of addresses left to give.
+      - run: while docker network create "taken-$((n += 1))"; do :; done
       - run: make up
       - run: make smoke
       - run: make pages

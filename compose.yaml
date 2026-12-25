@@ -90,7 +90,7 @@ services:
       <<: [*every-process, *payment-providers]
       TICKETING_DATABASE_URL: postgresql://ticketing_api:${API_PASSWORD:?run "make env" first}@pgbouncer:6432/ticketing
       # The fixed address of `web` below. Nobody else may say who the visitor is.
-      TICKETING_TRUSTED_PROXIES: ${SUBNET:-172.31.250}.10/32
+      TICKETING_TRUSTED_PROXIES: ${SUBNET:-10.171.96}.10/32
     deploy:
       replicas: 2
     healthcheck:
@@ -195,7 +195,7 @@ services:
     # With more than two processes this has to grow as well.
     mem_limit: 1g
     networks:
-      outside: {ipv4_address: "${SUBNET:-172.31.250}.10"}
+      outside: {ipv4_address: "${SUBNET:-10.171.96}.10"}
     healthcheck:
       test: [CMD, wget, --quiet, --output-document=/dev/null, "http://127.0.0.1:9180/metrics"]
       interval: 10s
@@ -468,16 +468,22 @@ services:
       <<: *web-check
       test: [CMD, wget, --quiet, --output-document=/dev/null, "http://127.0.0.1:13133/status"]
 
+# Each brings its addresses along, a half of SUBNET. Docker has about thirty ranges to give away,
+# and on a machine with many projects none is left.
 networks:
   # No way out and no way in: databases talk to the program and to nobody else.
-  data: {internal: true}
+  data:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${SUBNET:-10.171.96}.128/25
   outside:
     ipam:
       config:
-        - subnet: ${SUBNET:-172.31.250}.0/24
-          gateway: ${SUBNET:-172.31.250}.1
+        - subnet: ${SUBNET:-10.171.96}.0/25
+          gateway: ${SUBNET:-10.171.96}.1
           # Docker gives out addresses from here, so that the fixed one of `web` stays free.
-          ip_range: ${SUBNET:-172.31.250}.128/25
+          ip_range: ${SUBNET:-10.171.96}.64/26
 
 volumes:
   # scripts/restore.sh changes the name when a restored one takes over.

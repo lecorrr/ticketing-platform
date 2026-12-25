@@ -78,11 +78,11 @@ services:
     volumes: ["./load:/load:ro"]
     tmpfs: [/tmp]
     networks:
-      outside: {ipv4_address: "${SUBNET:-172.31.250}.20"}
+      outside: {ipv4_address: "${SUBNET:-10.171.96}.20"}
 
   web:
     environment:
-      PROXIES_IN_FRONT: ${SUBNET:-172.31.250}.20/32 ${SUBNET:-172.31.250}.1/32
+      PROXIES_IN_FRONT: ${SUBNET:-10.171.96}.20/32 ${SUBNET:-10.171.96}.1/32
 
   api:
     depends_on:
