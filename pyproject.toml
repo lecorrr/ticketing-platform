@@ -100,7 +100,7 @@ plugins = ["pydantic.mypy"]
 files = ["src", "simulators", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg.*", "celery.*", "fpdf.*", "opentelemetry.instrumentation.celery.*", "pypdfium2.*"]
+module = ["asyncpg.*", "celery.*", "fpdf.*", "kombu.*", "opentelemetry.instrumentation.celery.*", "pypdfium2.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
