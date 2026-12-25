@@ -95,6 +95,26 @@ class Seen:
     def is_broken(self) -> bool:
         return bool(self.count("server_errors") or self.left or self.deadlocks)
 
+    @property
+    def cut_off(self) -> int:
+        """Buyers who were still at it two minutes after the last one had come."""
+        return self.count("came") - self.count("went_home")
+
+    @property
+    def is_as_promised(self) -> bool:
+        """For 99 of 100: a seat within a second, and the tickets in the mail within a minute."""
+        held = self.spread("to_hold")
+        return (
+            not self.is_broken
+            and not self.count("no_answers")
+            and not self.count("sent_away")
+            and not self.cut_off
+            and held is not None
+            and held.p99 < 1000
+            and self.mailed is not None
+            and self.mailed.p99 < 60_000
+        )
+
 
 def hall(seats: int) -> list[dict[str, Any]]:
     """Rows of forty with an aisle in the middle, forty rows to a section."""
@@ -205,7 +225,9 @@ def report(seen: Seen) -> None:
     print(f"told so until they gave up      {seen.count('sent_away')}")
     for name in ("bought", "seat_gone", "sold_out", "declined", "gave_up", "refused", "broken"):
         print(f"buyers: {name:23} {seen.count(f'buyers_{name}')}")
+    print(f"buyers: not done after 2 min    {seen.cut_off}")
     print(f"buyers that never got to start  {seen.count('dropped_iterations')}")
+    print(f"the simulated bank was silent   {seen.count('bank_silent')}")
     if seen.crowd.watching:
         print(f"pages with the map open         {seen.audience}")
     rows = query(f"""

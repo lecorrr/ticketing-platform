@@ -28,6 +28,8 @@ services:
     volumes: ["bank:/data"]
     tmpfs: [/tmp]
     mem_limit: 256m
+    # Every buyer of a crowd has a connection of their own to the bank.
+    ulimits: {nofile: 20000}
     networks: [outside]
     healthcheck:
       test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8090/health', timeout=3)"]

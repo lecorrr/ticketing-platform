@@ -28,6 +28,9 @@ for (const name of ["bought", "seat_gone", "sold_out", "declined", "gave_up", "r
 const failures = new Counter("server_errors");
 const noAnswers = new Counter("no_answers");
 const sentAway = new Counter("sent_away");
+const bankSilent = new Counter("bank_silent"); // presses of "pay" that the simulated bank never got
+const came = new Counter("came");
+const wentHome = new Counter("went_home"); // whatever the outcome, and not cut off at the end
 const comeBack = new Counter("told_to_come_back"); // requests that got "busy, in a few seconds"
 
 export const options = {
@@ -113,6 +116,14 @@ function choose(hall, taken) {
 }
 
 export default function (hall) {
+  // On a machine that is full, k6 notices late that the time is over and goes on sending people.
+  if (exec.scenario.iterationInTest >= BUYERS) return;
+  came.add(1);
+  buy(hall);
+  wentHome.add(1);
+}
+
+function buy(hall) {
   ask("GET", `/v1/events/${EVENT}`, null, null, "event");
   const pass = WAITING_ROOM ? waitForTurn() : {};
   if (pass === null) return;
@@ -219,9 +230,15 @@ function pay(order, token, provider, outcome) {
     form.method === "POST"
       ? [`${SIMULATORS}/sim/liqpay/pay`, Object.assign({ outcome }, form.fields)]
       : [`${SIMULATORS}/sim/monobank/${form.url.split("/").pop()}/pay`, { outcome }];
-  const pressedAt = Date.now();
-  http.post(button[0], button[1], { tags: { name: "bank" }, timeout: "30s" });
-  return pressedAt;
+  // The bank is a simulated one on the same machine. Who gets no answer from it presses again.
+  for (let press = 0; press < 3; press += 1) {
+    const pressedAt = Date.now();
+    const answer = http.post(button[0], button[1], { tags: { name: "bank" }, timeout: "30s" });
+    if (answer.status === 200) return pressedAt;
+    bankSilent.add(1);
+  }
+  outcomes.broken.add(1);
+  return null;
 }
 
 export function handleSummary(data) {
