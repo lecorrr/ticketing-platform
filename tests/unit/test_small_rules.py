@@ -1,8 +1,17 @@
 """Numbers people read out, passwords, ticket codes, waiting, trying again, receipts."""
 
-import pytest
+import base64
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from simulators.organiser import one_time_code
+from ticketing.core.access import Principal, Role
 from ticketing.core.passwords import problem_with
+from ticketing.security import totp
 
 
 @pytest.mark.parametrize(
@@ -45,3 +54,27 @@ def test_length_is_enough_and_nothing_else_is_asked_for(password: str, email: st
 def test_a_name_of_four_letters_counts_as_a_name() -> None:
     assert problem_with("olha 0123456789", email="olha@example.com") is None
     assert problem_with("o l h a 012345678", email="olha@example.com") is not None
+
+
+def test_a_code_counts_until_its_time_is_over_and_not_a_moment_longer() -> None:
+    until = datetime(2026, 12, 24, 12, 10, tzinfo=UTC)
+
+    def owner(fresh_until: datetime | None) -> Principal:
+        return Principal(uuid4(), uuid4(), uuid4(), Role.OWNER, fresh_until)
+
+    assert owner(until).second_factor_fresh(until - timedelta(microseconds=1))
+    assert not owner(until).second_factor_fresh(until)
+    assert not owner(None).second_factor_fresh(until)
+
+
+def test_one_time_codes_are_those_of_the_standard() -> None:
+    """The example from RFC 6238, appendix B, for SHA-1."""
+    secret = b"12345678901234567890"
+    assert totp.code_at(secret, 59 // 30) == "287082"
+    assert totp.code_at(secret, 1111111109 // 30) == "081804"
+
+
+@given(st.binary(min_size=20, max_size=20), st.integers(0, 2**33))
+def test_the_phone_and_the_program_agree(secret: bytes, at: int) -> None:
+    written = base64.b32encode(secret).decode().rstrip("=")
+    assert one_time_code(written, at) == totp.code_at(secret, at // 30)
