@@ -14,15 +14,17 @@ from ticketing.db.session import Database
 from ticketing.security.keys import KeyRing
 from ticketing.security.passwords import Passwords
 from ticketing.security.seal import SecretBox
-from ticketing.security.tokens import AccessTokens, InvitationTokens
+from ticketing.security.tokens import AccessTokens, InvitationTokens, Passes
 from ticketing.services.accounts import AccountService
 from ticketing.services.catalogue import Catalogue
 from ticketing.services.events import EventService
 from ticketing.services.owners import Owners
 from ticketing.services.sessions import SessionService
+from ticketing.services.waiting import WaitingService
 from ticketing.store.client import open_redis
 from ticketing.store.limits import Limiter
 from ticketing.store.live import LiveMap
+from ticketing.store.waiting_room import WaitingRoom
 from ticketing.telemetry import Metrics, trace_queries
 
 
@@ -92,6 +94,10 @@ class Container:
         return InvitationTokens(self._keys)
 
     @cached_property
+    def passes(self) -> Passes:
+        return Passes(self._keys)
+
+    @cached_property
     def sessions(self) -> SessionService:
         return SessionService(
             database=self.database,
@@ -125,3 +131,13 @@ class Container:
     @cached_property
     def events(self) -> EventService:
         return EventService(database=self.database, clock=self.clock)
+
+    @cached_property
+    def waiting(self) -> WaitingService:
+        return WaitingService(
+            catalogue=self.catalogue,
+            room=WaitingRoom(self.redis),
+            passes=self.passes,
+            metrics=self.metrics,
+            clock=self.clock,
+        )

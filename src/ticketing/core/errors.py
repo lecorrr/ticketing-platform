@@ -45,6 +45,10 @@ class PlacesTakenError(ConflictError):
         self.places = tuple(places)
 
 
+class SaleClosedError(ConflictError):
+    code = "sale_closed"
+
+
 class TooManyRequestsError(TicketingError):
     code = "too_many_requests"
 

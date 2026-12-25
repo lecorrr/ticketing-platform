@@ -8,7 +8,7 @@ from typing import Any
 from opentelemetry import trace
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
-from prometheus_client import CollectorRegistry, Gauge, Histogram
+from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 from sqlalchemy import Engine
 
 _PLAIN_FIELDS = frozenset(vars(logging.makeLogRecord({}))) | {"message", "asctime", "taskName"}
@@ -66,6 +66,12 @@ class Metrics:
             "Time to answer an HTTP request",
             ["method", "route", "status"],
             buckets=_FAST,
+            registry=self.registry,
+        )
+        self.waiting = Counter(
+            "ticketing_waiting_room_total",
+            "Visitors of waiting rooms",
+            ["step"],
             registry=self.registry,
         )
         self.live_clients = Gauge(

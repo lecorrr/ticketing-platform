@@ -3,6 +3,7 @@
 import base64
 import hmac
 import secrets
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any
@@ -89,6 +90,30 @@ class AccessTokens:
             role=Role(claims["role"]),
             fresh_until=datetime.fromtimestamp(fresh, tz=UTC) if fresh else None,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class Pass:
+    """Proof that the waiting room has let this visitor in to choose places."""
+
+    pass_id: UUID
+    event_id: UUID
+
+
+class Passes:
+    def __init__(self, keys: KeyRing) -> None:
+        self._tokens = SignedTokens(keys, "waiting-room-pass")
+
+    def issue(self, admitted: Pass, *, now: datetime, lifetime: timedelta) -> str:
+        return self._tokens.issue(
+            {"sub": str(admitted.pass_id), "event": str(admitted.event_id)},
+            now=now,
+            lifetime=lifetime,
+        )
+
+    def read(self, token: str, *, now: datetime) -> Pass:
+        claims = self._tokens.read(token, now=now)
+        return Pass(pass_id=UUID(claims["sub"]), event_id=UUID(claims["event"]))
 
 
 class ObjectTokens:

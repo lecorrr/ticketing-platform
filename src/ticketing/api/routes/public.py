@@ -9,11 +9,14 @@ from uuid import UUID
 from fastapi import APIRouter, Header, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 
-from ticketing.api.deps import Wired
+from ticketing.api.deps import Address, Wired
 from ticketing.api.gate import Gated
 from ticketing.api.schemas import Answer, read_cursor, write_cursor
 from ticketing.core.errors import InvalidRequestError
 from ticketing.services.catalogue import Document
+from ticketing.services.waiting import Place
+from ticketing.store import limits
+from ticketing.store.waiting_room import Turn
 
 router = APIRouter(prefix="/v1/events", tags=["events"], route_class=Gated)
 
@@ -58,6 +61,18 @@ class EventDetails(Answer):
     city: str
     address: str
     zones: list[ZoneAnswer]
+
+
+class QueuePlace(Answer):
+    visitor: UUID
+    turn: Turn
+    ahead: int
+    wait_s: int | None
+    poll_after_s: int
+    places_left: int | None
+    # Goes into the X-Pass header when making an order.
+    visitor_pass: str | None
+    until: datetime | None
 
 
 def uuid_cursor(cursor: str | None) -> tuple[datetime, UUID] | None:
@@ -164,3 +179,18 @@ async def live(event_id: UUID, request: Request, container: Wired) -> StreamingR
     return StreamingResponse(
         stream(), media_type="text/event-stream", headers={"x-accel-buffering": "no"}
     )
+
+
+@router.post("/{event_id}/queue", status_code=status.HTTP_201_CREATED)
+async def join(event_id: UUID, container: Wired, address: Address) -> QueuePlace:
+    await container.limiter.take(limits.JOIN_QUEUE, address)
+    return _place(await container.waiting.join(event_id))
+
+
+@router.get("/{event_id}/queue/{visitor}")
+async def ask(event_id: UUID, visitor: UUID, container: Wired) -> QueuePlace:
+    return _place(await container.waiting.ask(event_id, visitor))
+
+
+def _place(place: Place) -> QueuePlace:
+    return QueuePlace.model_validate(place)
