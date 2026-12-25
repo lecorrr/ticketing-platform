@@ -129,7 +129,7 @@ filterwarnings = ["error"]
 branch = true
 concurrency = ["thread", "greenlet"]  # SQLAlchemy's async sessions run in greenlets
 source = ["ticketing"]
-patch = ["subprocess", "_exit"]  # the tests run in several processes
+patch = ["subprocess", "_exit"]  # the API, the workers and the relay run as processes of their own
 parallel = true
 sigterm = true
 # Migrations run against a real database before the first test.

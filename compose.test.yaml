@@ -32,3 +32,17 @@ services:
       interval: 30s
       start_period: 60s
       start_interval: 1s
+
+  rabbitmq:
+    image: rabbitmq:4.4.2-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: test
+      RABBITMQ_DEFAULT_PASS: test
+    tmpfs: /var/lib/rabbitmq
+    ports: ["127.0.0.1:55672:5672"]
+    healthcheck:
+      # It listens when it is ready. Its own tool asks the same and takes a second of CPU.
+      test: nc -z 127.0.0.1 5672
+      interval: 30s
+      start_period: 90s
+      start_interval: 1s

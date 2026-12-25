@@ -2,11 +2,13 @@
 
 import json
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-from opentelemetry import trace
+from opentelemetry import context, trace
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
@@ -56,6 +58,19 @@ def trace_parent() -> str | None:
     carrier: dict[str, str] = {}
     _PROPAGATOR.inject(carrier)
     return carrier.get("traceparent")
+
+
+@contextmanager
+def continuing(parent: str | None) -> Iterator[None]:
+    """Work inside the trace that `trace_parent` wrote down."""
+    if parent is None:
+        yield
+        return
+    token = context.attach(_PROPAGATOR.extract({"traceparent": parent}))
+    try:
+        yield
+    finally:
+        context.detach(token)
 
 
 class Metrics:
@@ -123,6 +138,37 @@ class Metrics:
             ["provider"],
             registry=self.registry,
             multiprocess_mode="livemax",
+        )
+        self.outbox_waiting = Gauge(
+            "ticketing_outbox_waiting",
+            "Messages not handed to RabbitMQ yet",
+            registry=self.registry,
+            multiprocess_mode="mostrecent",
+        )
+        self.outbox_oldest_seconds = Gauge(
+            "ticketing_outbox_oldest_seconds",
+            "Age of the oldest message not handed to RabbitMQ yet",
+            registry=self.registry,
+            multiprocess_mode="mostrecent",
+        )
+        self.partition_days_left = Gauge(
+            "ticketing_partition_days_left",
+            "Days until a partitioned table has no partition for a new row",
+            ["parent"],
+            registry=self.registry,
+            multiprocess_mode="mostrecent",
+        )
+        self.log_archive_fails = Gauge(
+            "ticketing_log_archive_fails",
+            "1 while PostgreSQL cannot copy its log to the backups",
+            registry=self.registry,
+            multiprocess_mode="mostrecent",
+        )
+        self.backup_age_seconds = Gauge(
+            "ticketing_backup_age_seconds",
+            "Age of the last base backup",
+            registry=self.registry,
+            multiprocess_mode="mostrecent",
         )
         self.certificate_ends = Gauge(
             "ticketing_certificate_ends_timestamp_seconds",

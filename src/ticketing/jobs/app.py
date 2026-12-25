@@ -121,3 +121,11 @@ def _let_the_worker_drop_it(properties: dict[str, Any], **_: Any) -> None:
     """A reminder that waited too long is dropped by the worker that gets it: the header says when.
     Celery tells RabbitMQ as well, and that would put it among the dead letters."""
     properties.pop("expiration", None)
+
+
+def declare_queues(app: Celery) -> None:
+    """Whoever starts first makes the queues, the one for dead letters included."""
+    with app.connection_for_write() as connection:
+        connection.ensure_connection(max_retries=30, interval_start=1, interval_step=0)
+        for queue in app.amqp.queues.values():
+            queue(connection.default_channel).declare()

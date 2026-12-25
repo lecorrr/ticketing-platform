@@ -24,6 +24,7 @@ from ticketing.db.migrations import upgrade
 SERVICES = {
     "PostgreSQL": os.environ.get("TEST_POSTGRES", "127.0.0.1:55432"),
     "Redis": os.environ.get("TEST_REDIS", "127.0.0.1:55379"),
+    "RabbitMQ": os.environ.get("TEST_RABBITMQ", "127.0.0.1:55672"),
 }
 
 
