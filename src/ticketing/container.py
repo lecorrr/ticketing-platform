@@ -40,6 +40,7 @@ from ticketing.services.refunds import RefundService
 from ticketing.services.reports import ReportService
 from ticketing.services.sessions import SessionService
 from ticketing.services.settlement import Settlement
+from ticketing.services.upkeep import Upkeep
 from ticketing.services.waiting import WaitingService
 from ticketing.store.client import open_redis
 from ticketing.store.limits import Limiter
@@ -308,3 +309,10 @@ class Container:
     @cached_property
     def reports(self) -> ReportService:
         return ReportService(database=self.database, metrics=self.metrics)
+
+    @cached_property
+    def upkeep(self) -> Upkeep:
+        return Upkeep(
+            database=self.database,
+            clock=self.clock,
+        )
