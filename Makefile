@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help env up observe down smoke pages load destroy install services services-down \
-	check lint types test format doctor
+	check lint types test format plans doctor
 
 -include .env
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
@@ -34,6 +34,7 @@ help:
 	@echo "  services       only what the tests need: PostgreSQL, Redis, RabbitMQ, Mailpit"
 	@echo "  check          format, lint, import rules, types, tests, coverage"
 	@echo "  format         format and auto-fix lint findings"
+	@echo "  plans          read the query plans on a database with 285,600 orders"
 	@echo
 	@echo "On a server (docs/runbook.md)"
 	@echo "  doctor         check the settings and everything the program connects to"
@@ -124,6 +125,9 @@ test:
 format:
 	uv run ruff format .
 	uv run ruff check --fix .
+
+plans:
+	uv run python -m scripts.plans
 
 # --- on a server ---------------------------------------------------------------------------------
 
