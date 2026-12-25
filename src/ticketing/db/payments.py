@@ -46,6 +46,10 @@ async def due_for_check(session: AsyncSession, *, how_many: int) -> list[tuple[U
     return await _due(session, "payments_due_for_check", how_many)
 
 
+async def refunds_due(session: AsyncSession, *, how_many: int) -> list[tuple[UUID, UUID]]:
+    return await _due(session, "refunds_due", how_many)
+
+
 async def find(session: AsyncSession, payment_id: UUID, *, lock: bool = False) -> Payment | None:
     return await session.get(Payment, payment_id, with_for_update=lock, populate_existing=lock)
 

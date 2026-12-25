@@ -162,6 +162,13 @@ class RefundService:
         )
         return refund, freed
 
+    async def send_due(self, *, how_many: int = 200) -> int:
+        async with self._database.as_nobody() as session:
+            due = await payments.refunds_due(session, how_many=how_many)
+        for organiser_id, refund_id in due:
+            await self.send(organiser_id, refund_id)
+        return len(due)
+
     async def send(self, organiser_id: UUID, refund_id: UUID) -> None:
         """Bring one refund a step further. It can be called at any time and any number of times."""
         attempt = await self._begin(organiser_id, refund_id)
