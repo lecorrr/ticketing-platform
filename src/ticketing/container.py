@@ -19,6 +19,7 @@ from ticketing.providers.http import Pace, ProviderHttp
 from ticketing.providers.liqpay import LiqPay
 from ticketing.providers.mail import Mailer
 from ticketing.providers.monobank import Monobank
+from ticketing.providers.site import certificate_ends
 from ticketing.security.keys import KeyRing
 from ticketing.security.passwords import Passwords
 from ticketing.security.seal import SecretBox
@@ -316,4 +317,6 @@ class Container:
             database=self.database,
             metrics=self.metrics,
             clock=self.clock,
+            site=self.settings.public_url,
+            certificate_ends=certificate_ends,
         )

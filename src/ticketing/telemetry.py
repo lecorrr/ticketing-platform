@@ -124,6 +124,13 @@ class Metrics:
             registry=self.registry,
             multiprocess_mode="livemax",
         )
+        self.certificate_ends = Gauge(
+            "ticketing_certificate_ends_timestamp_seconds",
+            "When browsers stop accepting the site's certificate; 0 if they refuse it now",
+            ["site"],
+            registry=self.registry,
+            multiprocess_mode="mostrecent",
+        )
         self.overdue = Gauge(
             "ticketing_overdue",
             "Work whose time came more than five minutes ago",
