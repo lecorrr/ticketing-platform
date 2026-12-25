@@ -25,7 +25,7 @@ from scripts.stand import (
     receipts_waiting,
     ticketing,
 )
-from simulators.organiser import RefusedError
+from simulators.organiser import Organiser, RefusedError
 
 
 @dataclass(frozen=True)
@@ -125,22 +125,29 @@ def hall(seats: int) -> list[dict[str, Any]]:
     ]
 
 
-async def put_on(seats: int, *, shoppers: int) -> str:
+async def offer(
+    owner: Organiser, seats: int, *, shoppers: int = 0, starts_in: timedelta = timedelta(days=30)
+) -> str:
+    """An event in a hall of its own. With `shoppers` it has a waiting room for the others."""
+    plan = hall(seats)
+    place = await owner.add_hall(f"Hall {uuid4().hex[:6]}", "Київ", "вул. Черги, 1", plan)
+    zones = [
+        {"name": part["name"], "price_kop": 50000, "covers": [{"section": part["name"]}]}
+        for part in plan
+    ]
+    return await owner.put_on(
+        "Навантаження",
+        place,
+        zones,
+        starts_in=starts_in,
+        waiting_room=shoppers > 0,
+        shoppers=max(1, shoppers),
+    )
+
+
+async def put_on(seats: int, *, shoppers: int = 0) -> str:
     async with new_organiser("Навантаження") as owner:
-        plan = hall(seats)
-        place = await owner.add_hall(f"Hall {uuid4().hex[:6]}", "Київ", "вул. Черги, 1", plan)
-        zones = [
-            {"name": part["name"], "price_kop": 50000, "covers": [{"section": part["name"]}]}
-            for part in plan
-        ]
-        return await owner.put_on(
-            "Навантаження",
-            place,
-            zones,
-            starts_in=timedelta(days=30),
-            waiting_room=shoppers > 0,
-            shoppers=max(1, shoppers),
-        )
+        return await offer(owner, seats, shoppers=shoppers)
 
 
 async def let_in(crowd: Crowd) -> Seen:

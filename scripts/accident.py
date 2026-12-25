@@ -127,7 +127,7 @@ async def main() -> int:
     parser.add_argument("how", choices=["repair", "go-back"])
     how = parser.parse_args().how
     unknown = await asyncio.to_thread(paid_and_unknown) if how == "go-back" else set()
-    event = await put_on(2000, shoppers=0)
+    event = await put_on(2000)
     crowd = Crowd(event, await pairs_in(event))
     async with crowd.arriving():
         await asyncio.sleep(8)

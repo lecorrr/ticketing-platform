@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help env up observe down smoke pages load stress drill accident destroy install services \
+.PHONY: help env up observe down smoke pages load stress evening drill accident destroy install services \
 	services-down check lint types test contract format plans alerts mutate audit doctor deploy \
 	rollback backup restore
 
@@ -20,6 +20,7 @@ WITHIN ?= 30
 SEATS ?= 3000
 WAITING_ROOM ?= 0
 WATCHING ?= 0
+ORDERS ?= 200
 STEADY ?= 5
 HOW ?= repair
 
@@ -32,6 +33,7 @@ help:
 	@echo "  pages          the shop's pages in a real browser (downloads one, 280 MB)"
 	@echo "  load           a crowd: BUYERS=2000 WITHIN=30 SEATS=3000 WAITING_ROOM=75 WATCHING=3000"
 	@echo "  stress         crowds until this machine is full, and then more, 20 min: STEADY=5"
+	@echo "  evening        two events later: one opens its doors, one is cancelled: ORDERS=200"
 	@echo "  drill          break one part after another during a sale: ONLY=\"postgres redis\""
 	@echo "  accident       every ticket is voided by mistake: HOW=repair or HOW=go-back"
 	@echo "  down           stop everything; the data is kept"
@@ -108,6 +110,9 @@ load:
 
 stress:
 	uv run python -m scripts.stress --steady $(STEADY)
+
+evening:
+	uv run python -m scripts.evening --orders $(ORDERS)
 
 drill:
 	uv run python -m scripts.drill $(ONLY)

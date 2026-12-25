@@ -10,7 +10,7 @@ import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Container
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
@@ -21,6 +21,8 @@ from simulators.organiser import Organiser
 SHOP = os.environ.get("SHOP", "http://localhost:8080")
 SIMULATORS = os.environ.get("SIMULATORS", "http://localhost:8090")
 MAILPIT = os.environ.get("MAILPIT", "http://localhost:8025")
+# How long a buyer goes on trying before they give up, which none should have to.
+PATIENCE_S = 90
 
 
 class StandError(Exception):
@@ -179,6 +181,56 @@ class Buyer:
     @property
     def _headers(self) -> dict[str, str]:
         return {"x-order-token": self.token}
+
+
+@dataclass(frozen=True)
+class Failure:
+    at: float
+    what: str
+
+
+@dataclass
+class Patient(httpx.AsyncBaseTransport):
+    """The network as a page uses it: what fails is asked for again."""
+
+    failures: list[Failure] = field(default_factory=list)
+    requests: int = 0
+    longest_s: float = 0
+    _network: httpx.AsyncHTTPTransport = field(
+        default_factory=lambda: httpx.AsyncHTTPTransport(
+            limits=httpx.Limits(max_connections=500, keepalive_expiry=2)
+        )
+    )
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.requests += 1
+        began = time.monotonic()
+        while True:
+            wait_s = 1.0
+            answer: httpx.Response | None = None
+            try:
+                answer = await self._network.handle_async_request(request)
+            except httpx.TransportError as error:
+                why = type(error).__name__
+            else:
+                if answer.status_code < 500:
+                    self.longest_s = max(self.longest_s, time.monotonic() - began)
+                    return answer
+                why = str(answer.status_code)
+                wait_s = float(answer.headers.get("retry-after", wait_s))
+                await answer.aread()
+                await answer.aclose()
+            now = time.monotonic()
+            self.failures.append(Failure(now, f"{request.method} {why}"))
+            if now - began > PATIENCE_S:
+                raise StandError(f"{request.method} {request.url.path}: {why} for too long")
+            await asyncio.sleep(wait_s)
+
+    async def aclose(self) -> None:
+        """The clients of single buyers leave it open: it is shared by all."""
+
+    async def hang_up(self) -> None:
+        await self._network.aclose()
 
 
 async def rows_of(api: httpx.AsyncClient, event: str) -> list[list[int]]:

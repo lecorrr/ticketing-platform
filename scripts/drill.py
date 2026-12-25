@@ -22,9 +22,11 @@ import httpx
 
 from scripts.load import drained, put_on
 from scripts.stand import (
+    PATIENCE_S,
     SHOP,
     SIMULATORS,
     Buyer,
+    Patient,
     StandError,
     compose,
     demo_only,
@@ -36,59 +38,7 @@ from simulators.organiser import RefusedError
 
 SEATS = 2000
 BUYERS_A_SECOND = 5
-# How long a buyer goes on trying before they give up, which none should have to.
-PATIENCE_S = 90
 SETTINGS = Path(".env")
-
-
-@dataclass(frozen=True)
-class Failure:
-    at: float
-    what: str
-
-
-@dataclass
-class Patient(httpx.AsyncBaseTransport):
-    """The network as a page uses it: what fails is asked for again."""
-
-    failures: list[Failure] = field(default_factory=list)
-    requests: int = 0
-    longest_s: float = 0
-    _network: httpx.AsyncHTTPTransport = field(
-        default_factory=lambda: httpx.AsyncHTTPTransport(
-            limits=httpx.Limits(max_connections=500, keepalive_expiry=2)
-        )
-    )
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        self.requests += 1
-        began = time.monotonic()
-        while True:
-            wait_s = 1.0
-            answer: httpx.Response | None = None
-            try:
-                answer = await self._network.handle_async_request(request)
-            except httpx.TransportError as error:
-                why = type(error).__name__
-            else:
-                if answer.status_code < 500:
-                    self.longest_s = max(self.longest_s, time.monotonic() - began)
-                    return answer
-                why = str(answer.status_code)
-                wait_s = float(answer.headers.get("retry-after", wait_s))
-                await answer.aread()
-                await answer.aclose()
-            now = time.monotonic()
-            self.failures.append(Failure(now, f"{request.method} {why}"))
-            if now - began > PATIENCE_S:
-                raise StandError(f"{request.method} {request.url.path}: {why} for too long")
-            await asyncio.sleep(wait_s)
-
-    async def aclose(self) -> None:
-        """The clients of single buyers leave it open: it is shared by all."""
-
-    async def hang_up(self) -> None:
-        await self._network.aclose()
 
 
 @dataclass
@@ -252,7 +202,7 @@ class Seen:
 
 async def drill(name: str) -> Seen:
     what, happen = DRILLS[name]
-    event = await put_on(SEATS, shoppers=0)
+    event = await put_on(SEATS)
     crowd = Crowd(event, await pairs_in(event))
     async with crowd.arriving():
         await asyncio.sleep(4)

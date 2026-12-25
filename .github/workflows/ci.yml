@@ -49,6 +49,7 @@ jobs:
       - run: make up
       - run: make smoke
       - run: make pages
+      - run: make evening
       - run: make drill
       - run: make backup
       - run: make accident HOW=repair
