@@ -5,11 +5,14 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
+from pydantic import Field
 
 from ticketing.api.deps import Allowed, Wired
 from ticketing.api.gate import Gated
-from ticketing.api.schemas import Answer
+from ticketing.api.schemas import Answer, Body, Moment
 from ticketing.core.access import Permission, Principal
+from ticketing.core.tickets import ScanOutcome
+from ticketing.services.door import NewScan
 
 router = APIRouter(prefix="/v1/door", tags=["door"], route_class=Gated)
 
@@ -39,6 +42,27 @@ class DoorListAnswer(Answer):
     tickets: int
 
 
+class ScanBody(Body):
+    # Made by the phone. A batch sent again after a lost answer counts once.
+    id: UUID
+    code: Annotated[str, Field(min_length=1, max_length=500)]
+    scanned_at: Moment
+    offline: bool = False
+
+
+class Scans(Body):
+    scans: Annotated[list[ScanBody], Field(min_length=1, max_length=200)]
+
+
+class ScanAnswer(Answer):
+    id: UUID
+    outcome: ScanOutcome
+    section: str | None
+    row: str | None
+    seat: str | None
+    used_at: datetime | None
+
+
 @router.get("/events")
 async def events(principal: Doorkeeper, container: Wired) -> list[DoorEvent]:
     """The ones of tonight."""
@@ -64,3 +88,15 @@ async def door_list(event_id: UUID, principal: Doorkeeper, container: Wired) -> 
         admitted=found.admitted,
         tickets=found.tickets,
     )
+
+
+@router.post("/events/{event_id}/scans")
+async def scan(
+    event_id: UUID, body: Scans, principal: Doorkeeper, container: Wired
+) -> list[ScanAnswer]:
+    results = await container.door.scan(
+        principal,
+        event_id,
+        [NewScan(item.id, item.code, item.scanned_at, item.offline) for item in body.scans],
+    )
+    return [ScanAnswer.model_validate(result) for result in results]

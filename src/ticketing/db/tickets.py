@@ -4,14 +4,19 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import case, func, literal, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ticketing.db.models import Event, Hall, Ticket
+from ticketing.db.models import Event, EventPlace, Hall, Scan, Ticket
 
 # Written into the statement and not sent beside it. Only then does PostgreSQL know that its index
 # of the tickets that are not valid, or not void, has them all.
 _VALID = literal("valid", literal_execute=True)
 _VOID = literal("void", literal_execute=True)
+
+
+async def lock(session: AsyncSession, ticket_id: UUID) -> Ticket | None:
+    return await session.get(Ticket, ticket_id, with_for_update=True, populate_existing=True)
 
 
 async def not_welcome(session: AsyncSession, event_id: UUID) -> list[tuple[UUID, str]]:
@@ -34,6 +39,22 @@ async def admitted(session: AsyncSession, event_id: UUID) -> tuple[int, int]:
         )
     ).one()
     return int(row[0]), int(row[1])
+
+
+async def earlier_scan(session: AsyncSession, scan_id: UUID) -> Scan | None:
+    return await session.get(Scan, scan_id)
+
+
+async def write_scan(session: AsyncSession, scan: dict[str, object]) -> bool:
+    """False if this scan is here already: the phone sent it twice."""
+    written = await session.scalar(
+        insert(Scan).values(scan).on_conflict_do_nothing().returning(Scan.id)
+    )
+    return written is not None
+
+
+async def place(session: AsyncSession, event_id: UUID, number: int) -> EventPlace | None:
+    return await session.get(EventPlace, (event_id, number))
 
 
 async def events_between(
