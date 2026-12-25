@@ -1,6 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help install services services-down check lint types test format
+.PHONY: help env up down install services services-down check lint types test format \
+	doctor
 
+-include .env
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages ahead
 # of the virtual environment's.
 unexport PYTHONPATH
@@ -10,10 +12,46 @@ TEST_PROCESSES ?= 4
 SHELLCHECK := uvx --quiet --from shellcheck-py==0.11.0.1 shellcheck
 
 help:
+	@echo "On a laptop"
+	@echo "  env            write .env with new passwords and keys"
+	@echo "  up             build and run the whole system, with simulated payment providers"
+	@echo "  down           stop everything; the data is kept"
+	@echo
+	@echo "To change it"
 	@echo "  install        install dependencies from uv.lock"
 	@echo "  services       only what the tests need: PostgreSQL, Redis, RabbitMQ, Mailpit"
 	@echo "  check          format, lint, import rules, types, tests, coverage"
 	@echo "  format         format and auto-fix lint findings"
+	@echo
+	@echo "On a server (docs/runbook.md)"
+	@echo "  doctor         check the settings and everything the program connects to"
+
+# --- on a laptop ---------------------------------------------------------------------------------
+
+# `make destroy` leaves the images alone that are here before this project's first one.
+env:
+	@test ! -e .env || { echo ".env exists; move it away to generate a new one"; exit 1; }
+	@test -e .images-before || docker image ls --format '{{.Repository}}:{{.Tag}}' > .images-before \
+		|| { rm -f .images-before; exit 1; }
+	@umask 077 && sh scripts/new-env.sh < .env$(if $(FOR),.$(FOR)).example > .env
+	@echo "Wrote .env with new passwords and keys."
+	@! grep -n '^[^#].*CHANGE-ME' .env || echo "These lines are yours to fill in."
+
+# A build normally carries a certificate with its time, so every build would be another image and
+# restart everything. Without it, what has not changed goes on running. The pipeline keeps it.
+up:
+	$(if $(REGISTRY),docker compose pull,BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose build)
+	docker compose up --detach --wait --no-build
+	@if docker compose config --services | grep --quiet --line-regexp demo; then \
+		ended=$$(docker wait $$(docker compose ps --all --quiet demo)); \
+		docker compose logs --no-log-prefix demo; \
+		test "$$ended" = 0 || exit 1; \
+		echo "Letters to buyers:   http://localhost:8025"; \
+	fi
+	@echo "The shop:            $(TICKETING_PUBLIC_URL)"
+
+down:
+	docker compose --profile '*' down --remove-orphans
 
 # --- to change it --------------------------------------------------------------------------------
 
@@ -34,7 +72,7 @@ lint:
 	uv run ruff format --check .
 	uv run ruff check .
 	uv run lint-imports
-	$(SHELLCHECK) deploy/*/*.sh
+	$(SHELLCHECK) scripts/*.sh deploy/*/*.sh
 
 types:
 	uv run mypy
@@ -48,3 +86,8 @@ test:
 format:
 	uv run ruff format .
 	uv run ruff check --fix .
+
+# --- on a server ---------------------------------------------------------------------------------
+
+doctor:
+	docker compose run --rm tool doctor

@@ -1,0 +1,329 @@
+# The whole system on one machine. On a laptop compose.demo.yaml comes on top of it, with simulated
+# payment providers and a mail catcher. COMPOSE_FILE in .env says so.
+#
+# Every container runs without root and without capabilities, on a read-only disk, and has a
+# health check. Only `web` can be reached from outside.
+name: ticketing
+
+# When there is more to do than the CPU can manage, a container gets it in proportion to cpu_shares.
+# Whoever is buying comes before the letters about what was bought.
+x-hardened: &hardened
+  restart: unless-stopped
+  cpu_shares: 1024
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+x-program: &program
+  <<: *hardened
+  image: ${REGISTRY:-}ticketing-platform:${TAG:-0.1.0}
+  tmpfs: [/tmp]
+  mem_limit: 512m
+  networks: [data, outside]
+
+x-every-process: &every-process
+  TICKETING_ENVIRONMENT: ${TICKETING_ENVIRONMENT:-production}
+  TICKETING_PUBLIC_URL: ${TICKETING_PUBLIC_URL:?run "make env" first}
+  TICKETING_CALLBACK_URL:
+  TICKETING_LOG_LEVEL:
+  TICKETING_OTLP_URL:
+  TICKETING_TRACE_RATIO:
+  TICKETING_SECRET_KEY: ${TICKETING_SECRET_KEY:?run "make env" first}
+  TICKETING_TICKET_KEY: ${TICKETING_TICKET_KEY:?run "make env" first}
+  TICKETING_REDIS_URL: redis://:${REDIS_PASSWORD:?run "make env" first}@redis:6379/0
+
+x-payment-providers: &payment-providers
+  TICKETING_PAYMENT_PROVIDERS: ${TICKETING_PAYMENT_PROVIDERS:-liqpay,monobank}
+  LIQPAY_PUBLIC_KEY:
+  LIQPAY_PRIVATE_KEY:
+  LIQPAY_BASE_URL:
+  LIQPAY_PAGE_URL:
+  MONOBANK_TOKEN:
+  MONOBANK_BASE_URL:
+
+x-background: &background
+  TICKETING_DATABASE_URL: postgresql://ticketing_worker:${WORKER_PASSWORD:?run "make env" first}@pgbouncer:6432/ticketing
+  TICKETING_BROKER_URL: amqp://ticketing:${RABBITMQ_PASSWORD:?run "make env" first}@rabbitmq:5672//
+
+x-metrics-check: &metrics-check
+  test: [CMD, ticketing, health, "http://127.0.0.1:9000/metrics"]
+  interval: 30s
+  timeout: 5s
+  retries: 3
+  start_period: 60s
+  start_interval: 1s
+
+x-after-migrations: &after-migrations
+  migrate: {condition: service_completed_successfully}
+  pgbouncer: {condition: service_healthy}
+  redis: {condition: service_healthy}
+
+services:
+  # --- the program -------------------------------------------------------------------------------
+
+  # The first to start is the one that says how the image is built. Everybody below uses it.
+  migrate:
+    <<: *program
+    build:
+      context: .
+      target: program
+      args: &build-arguments
+        VERSION: ${TAG:-0.1.0}
+        REVISION: ${GIT_REVISION:-unknown}
+    command: [migrate]
+    restart: "no"
+    environment:
+      # Straight to PostgreSQL and as the owner of the tables, which nothing else here is.
+      TICKETING_OWNER_URL: postgresql://ticketing_owner:${OWNER_PASSWORD:?run "make env" first}@postgres:5432/ticketing
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *program
+    command: [serve, --host, 0.0.0.0, --port, "8000"]
+    cpu_shares: 2048
+    environment:
+      <<: [*every-process, *payment-providers]
+      TICKETING_DATABASE_URL: postgresql://ticketing_api:${API_PASSWORD:?run "make env" first}@pgbouncer:6432/ticketing
+      # The fixed address of `web` below. Nobody else may say who the visitor is.
+      TICKETING_TRUSTED_PROXIES: ${SUBNET:-172.31.250}.10/32
+    deploy:
+      replicas: 2
+    healthcheck:
+      test: [CMD, ticketing, health, "http://127.0.0.1:8000/health/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    # It goes on answering for four seconds, and what is under way then gets eight to finish.
+    stop_grace_period: 15s
+    depends_on: *after-migrations
+
+  worker:
+    <<: *program
+    command: [worker, --queues, "payments,sweeps", --concurrency, "4"]
+    environment:
+      <<: [*every-process, *payment-providers, *background]
+    mem_limit: 768m
+    healthcheck: *metrics-check
+    stop_grace_period: 45s
+    depends_on: &after-the-broker
+      <<: *after-migrations
+      rabbitmq: {condition: service_healthy}
+
+  # Mail is slow. Here it holds up nobody's payment.
+  courier:
+    <<: *program
+    command: [worker, --queues, letters, --concurrency, "2"]
+    cpu_shares: 256
+    environment: &everything
+      <<: [*every-process, *payment-providers, *background]
+      TICKETING_SMTP_URL: ${TICKETING_SMTP_URL:?the address of a mail server}
+      TICKETING_MAIL_FROM: ${TICKETING_MAIL_FROM:?the address letters come from}
+      CHECKBOX_LICENSE_KEY:
+      CHECKBOX_PIN_CODE:
+      CHECKBOX_BASE_URL:
+      CHECKBOX_REQUESTS_IN_10_S:
+    healthcheck: *metrics-check
+    stop_grace_period: 45s
+    depends_on: *after-the-broker
+
+  # Fiscal receipts. Exactly one process, because it counts its requests: Checkbox takes only so
+  # many. After a rush they wait here for minutes, and the letters with the tickets do not.
+  cashier:
+    <<: *program
+    command: [worker, --queues, fiscal, --concurrency, "1"]
+    cpu_shares: 256
+    environment: *everything
+    mem_limit: 384m
+    healthcheck: *metrics-check
+    stop_grace_period: 45s
+    depends_on: *after-the-broker
+
+  relay:
+    <<: *program
+    command: [relay]
+    environment:
+      <<: [*every-process, *background]
+    mem_limit: 256m
+    healthcheck: *metrics-check
+    depends_on: *after-the-broker
+
+  # Exactly one, or everything recurring happens twice. That would do no harm, only work.
+  scheduler:
+    <<: *program
+    command: [scheduler, --state, /tmp/schedule]
+    environment:
+      <<: [*every-process, *background]
+    mem_limit: 256m
+    healthcheck: *metrics-check
+    depends_on: *after-the-broker
+
+  # For a person or a timer: docker compose run --rm tool verify
+  # A command run inside `worker` would share its memory limit, and to make room the kernel might
+  # end the worker instead.
+  tool:
+    <<: *program
+    profiles: [tools]
+    command: [--help]
+    cpu_shares: 256
+    restart: "no"
+    environment: *everything
+
+  web:
+    <<: *hardened
+    image: ${REGISTRY:-}ticketing-web:${TAG:-0.1.0}
+    cpu_shares: 2048
+    build:
+      context: .
+      target: web
+      args: *build-arguments
+    environment:
+      SITE_ADDRESS:
+      PAY_PAGE_ORIGIN:
+      PROXIES_IN_FRONT:
+    ports:
+      - ${LISTEN:-127.0.0.1:8080}:8080
+    tmpfs: [/tmp, "/config:mode=1777"]
+    volumes: [certificates:/data]
+    mem_limit: 256m
+    networks:
+      outside: {ipv4_address: "${SUBNET:-172.31.250}.10"}
+    healthcheck:
+      test: [CMD, wget, --quiet, --output-document=/dev/null, "http://127.0.0.1:9180/metrics"]
+      interval: 10s
+      timeout: 3s
+      start_period: 20s
+      start_interval: 1s
+    depends_on:
+      api: {condition: service_healthy}
+
+  # --- what it stands on -------------------------------------------------------------------------
+
+  postgres:
+    <<: *hardened
+    image: postgres:18.7-alpine
+    user: postgres
+    cpu_shares: 2048
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run "make env" first}
+      OWNER_PASSWORD: ${OWNER_PASSWORD}
+      API_PASSWORD: ${API_PASSWORD}
+      WORKER_PASSWORD: ${WORKER_PASSWORD}
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+    volumes:
+      - database:/var/lib/postgresql
+      - ./deploy/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./deploy/postgres/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+    tmpfs: [/tmp, "/var/run/postgresql:uid=70,gid=70"]
+    shm_size: 256m
+    mem_limit: 1g
+    networks: [data]
+    healthcheck:
+      # Over TCP: while it sets itself up the server listens on its socket only.
+      test: [CMD, pg_isready, --quiet, --host=127.0.0.1, --username=postgres]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 60s
+      start_interval: 1s
+    # A checkpoint takes its time. Killed before it is done, the next start takes longer.
+    stop_grace_period: 60s
+
+  pgbouncer:
+    <<: *hardened
+    image: edoburu/pgbouncer:v1.26.2-p0
+    cpu_shares: 2048
+    entrypoint: [/bin/sh, /etc/pgbouncer/start.sh]
+    environment:
+      API_PASSWORD: ${API_PASSWORD}
+      WORKER_PASSWORD: ${WORKER_PASSWORD}
+    volumes:
+      - ./deploy/pgbouncer/start.sh:/etc/pgbouncer/start.sh:ro
+      - ./deploy/pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+    tmpfs: ["/run/pgbouncer:uid=70,gid=70,mode=0700"]
+    mem_limit: 64m
+    networks: [data]
+    healthcheck:
+      test: [CMD, pg_isready, --quiet, --host=127.0.0.1, --port=6432]
+      interval: 5s
+      timeout: 3s
+      start_period: 20s
+      start_interval: 1s
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  redis:
+    <<: *hardened
+    image: redis:8.12.2-alpine
+    user: redis
+    cpu_shares: 2048
+    # The password goes in by standard input, so it does not show in the list of processes.
+    # Written to disk every second: a restart keeps the waiting room and its order.
+    # Nothing is thrown out when it is full; losing a place in the line quietly would be worse.
+    command:
+      - sh
+      - -c
+      - >-
+        printf 'requirepass %s\nbind 0.0.0.0\nappendonly yes\nmaxmemory 200mb\nmaxmemory-policy noeviction\nsave ""\n'
+        "$$REDIS_PASSWORD" | exec redis-server -
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes: [redis:/data]
+    mem_limit: 256m
+    networks: [data]
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      start_period: 20s
+      start_interval: 1s
+
+  rabbitmq:
+    <<: *hardened
+    image: rabbitmq:4.4.2-alpine
+    # Its files are kept under the machine's name.
+    hostname: rabbitmq
+    user: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ticketing
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq:/var/lib/rabbitmq
+      - ./deploy/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./deploy/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    networks: [data]
+    healthcheck:
+      # It listens when it is ready. Its own tool asks the same and takes a second of CPU.
+      test: [CMD, nc, -z, 127.0.0.1, "5672"]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      start_interval: 3s
+    stop_grace_period: 30s
+
+networks:
+  # No way out and no way in: databases talk to the program and to nobody else.
+  data: {internal: true}
+  outside:
+    ipam:
+      config:
+        - subnet: ${SUBNET:-172.31.250}.0/24
+          gateway: ${SUBNET:-172.31.250}.1
+          # Docker gives out addresses from here, so that the fixed one of `web` stays free.
+          ip_range: ${SUBNET:-172.31.250}.128/25
+
+volumes:
+  database:
+  redis:
+  rabbitmq:
+  certificates:

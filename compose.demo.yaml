@@ -1,0 +1,52 @@
+# Beside compose.yaml on a laptop: payment providers, the tax service and a mail server that only
+# pretend. The program does not know the difference; it gets other addresses in its settings.
+name: ticketing
+
+x-local-tool: &local-tool
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  simulators:
+    <<: *local-tool
+    image: ticketing-simulators:${TAG:-0.1.0}
+    build:
+      context: .
+      target: simulators
+    environment:
+      LIQPAY_PUBLIC_KEY:
+      LIQPAY_PRIVATE_KEY:
+      LIQPAY_PAGE_URL:
+      MONOBANK_TOKEN:
+      CHECKBOX_LICENSE_KEY:
+      CHECKBOX_PIN_CODE:
+      CHECKBOX_REQUESTS_IN_10_S:
+      SIMULATOR_MEMORY: /data
+    ports: ["127.0.0.1:${SIMULATORS_PORT:-8090}:8090"]
+    volumes: ["bank:/data"]
+    tmpfs: [/tmp]
+    mem_limit: 256m
+    networks: [outside]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8090/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 1s
+
+  mailpit:
+    <<: *local-tool
+    image: axllent/mailpit:v1.35.1
+    ports: ["127.0.0.1:${MAILPIT_PORT:-8025}:8025"]
+    tmpfs: [/tmp]
+    mem_limit: 128m
+    networks: [outside]
+
+  api:
+    depends_on:
+      simulators: {condition: service_healthy}
+
+volumes:
+  bank:
