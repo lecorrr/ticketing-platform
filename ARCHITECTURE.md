@@ -186,8 +186,9 @@ type texts that buyers read; phones at the door send scans; providers answer our
 
 Accepted:
 
-- Somebody whose access is taken away can still read for up to ten minutes, until the token runs out.
-  Everything in the row "a stolen session" is refused at once.
+- Somebody whose access is taken away still has it for up to ten minutes, until the token runs out: a
+  manager can put another event on sale, and staff at the door can let people in. Everything in the row
+  "a stolen session" is refused at once.
 - LiqPay signs with SHA-1, and its scheme is not ours to choose. Nothing rests on it alone.
 - An owner who invites somebody learns whether this address has an account with any organiser: an address has
   one account.

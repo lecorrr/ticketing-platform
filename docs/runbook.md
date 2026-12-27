@@ -336,8 +336,9 @@ has to point to the new machine.
 - **Somebody lost the phone or the password**: another owner sends them a new invitation. If there is no
   other owner: `docker compose run --rm tool reset-access --email …` prints a link. Be sure who is
   asking; this is the way in for everybody who can convince you.
-- **Somebody leaves**: an owner disables them. Refunds and staff changes end at once, reading within ten
-  minutes. What they did stays in the audit log.
+- **Somebody leaves**: an owner disables them. Refunds, cancelling an event and managing staff end at once,
+  everything else, such as putting an event on sale, within ten minutes. What they did stays in the audit
+  log.
 - **A buyer lost the letter**: staff find the order by e-mail address and send the letter again.
 - **A buyer wants their data deleted**: there is no command. Orders are bookkeeping and have to be kept
   for as long as the tax law says; ask a lawyer before deleting.
